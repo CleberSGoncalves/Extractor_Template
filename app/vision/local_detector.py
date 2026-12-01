@@ -25,10 +25,43 @@ def normalize_brand_text(text: str) -> str:
     return " ".join(cleaned.split())
 
 
+# Radicais genéricos muito comuns em placas esportivas (evita colisão ex: 1xBet != Betano != Superbet)
+GENERIC_BRAND_ROOTS = ("bet", "bank", "banco", "store", "sport", "sports", "brasil", "play", "club", "casa")
+
+
+def _extract_distinctive_part(norm_compact: str) -> str:
+    """De 'betano' retorna 'ano'; de 'superbet' retorna 'super'; de 'betnacional' retorna 'nacional'."""
+    for root in GENERIC_BRAND_ROOTS:
+        if len(norm_compact) > len(root) + 1:
+            if norm_compact.startswith(root):
+                return norm_compact[len(root) :]
+            if norm_compact.endswith(root):
+                return norm_compact[: -len(root)]
+    return ""
+
+
+def _best_window_ratio(needle: str, haystack: str) -> float:
+    """Compara needle contra janelas de tamanho similar dentro de haystack (sem inflar strings curtas)."""
+    n = len(needle)
+    h = len(haystack)
+    if h <= n:
+        return float(fuzz.ratio(haystack, needle))
+    best = 0.0
+    for win_len in {n, max(1, n - 1), n + 1}:
+        if win_len > h:
+            continue
+        for i in range(0, h - win_len + 1):
+            r = float(fuzz.ratio(haystack[i : i + win_len], needle))
+            if r > best:
+                best = r
+    return best
+
+
 def score_text_against_brand(ocr_text: str, brand_terms: List[str]) -> Tuple[float, str]:
     """
     Compara um texto detectado pelo OCR contra o nome e aliases de uma marca.
-    Protege contra falsos positivos em textos muito curtos (ex: 'it' dentro de 'site').
+    Protege contra falsos positivos em textos curtos e contra colisão de radicais genéricos
+    (ex: nunca confunde 'XBET' / '1XBET' / '7KBET' com 'Betano' ou 'Superbet').
     Retorna (score_0_100, termo_casado).
     """
     norm_ocr = normalize_brand_text(ocr_text)
@@ -36,6 +69,7 @@ def score_text_against_brand(ocr_text: str, brand_terms: List[str]) -> Tuple[flo
         return 0.0, ""
 
     ocr_compact = norm_ocr.replace(" ", "")
+    ocr_tokens = norm_ocr.split()
     best_score = 0.0
     best_term = ""
 
@@ -46,17 +80,15 @@ def score_text_against_brand(ocr_text: str, brand_terms: List[str]) -> Tuple[flo
         t_compact = norm_t.replace(" ", "")
         t_len = len(t_compact)
 
-        # Match exato de palavra/substring inteira
+        # 1) Match exato inteiro
         if norm_t == norm_ocr or t_compact == ocr_compact:
             return 100.0, term
 
-        # Substring exata com proteção de fronteira para termos curtos (<= 4 chars)
+        # 2) Termos muito curtos (<= 4 chars, ex: Itaú, Alfa, Brax): exige match de palavra inteira
         if t_len <= 4:
-            tokens = norm_ocr.split()
-            if norm_t in tokens:
+            if norm_t in ocr_tokens:
                 return 97.0, term
-            # Permite pequena variação por OCR apenas se comprimento for muito próximo
-            for tok in tokens:
+            for tok in ocr_tokens:
                 if abs(len(tok) - t_len) <= 1 and len(tok) >= 3:
                     r = float(fuzz.ratio(tok, norm_t))
                     if r >= 82.0 and r > best_score:
@@ -64,21 +96,32 @@ def score_text_against_brand(ocr_text: str, brand_terms: List[str]) -> Tuple[flo
                         best_term = term
             continue
 
-        # Termos médios/longos (>= 5 chars): combina token exato, partial_ratio e ratio
+        # 3) Substring exata completa (ex: 'betnacional' dentro de 'betnacionalgetnacnal')
         if t_compact in ocr_compact:
             score = 96.0
         else:
-            r_full = float(fuzz.ratio(norm_ocr, norm_t))
-            r_part = float(fuzz.partial_ratio(norm_t, norm_ocr))
-            r_tok = float(fuzz.token_set_ratio(norm_t, norm_ocr))
-            # Evita inflar partial_ratio quando o texto OCR é muito menor que o nome da marca
-            len_ratio = min(1.0, len(ocr_compact) / float(max(1, t_len)))
-            if len_ratio < 0.65:
-                score = r_full * len_ratio
-            else:
-                score = max(r_full, r_part * 0.94, r_tok * 0.92)
+            # Trava anti-colisão de radicais genéricos (ex: 'bet' em Betano vs 1xBet / Superbet / 7kBet)
+            distinctive = _extract_distinctive_part(t_compact)
+            if distinctive:
+                dist_score = _best_window_ratio(distinctive, ocr_compact)
+                # Para parte distintiva curta (ex: 'ano' de Betano), exige match quase exato (>= 80%);
+                # para mais longa (ex: 'super', 'nacional'), exige >= 72%.
+                min_dist = 80.0 if len(distinctive) <= 4 else 72.0
+                if dist_score < min_dist:
+                    continue
 
-        if score > best_score:
+            # Se o texto OCR é menor que o nome da marca, compara palavra inteira (nunca partial_ratio!)
+            if len(ocr_compact) < t_len:
+                if len(ocr_compact) / float(t_len) < 0.72:
+                    continue
+                score = float(fuzz.ratio(ocr_compact, t_compact))
+            else:
+                # Se o texto OCR é maior (ex: placa repetida ou frase), usa janela deslizante do tamanho da marca
+                r_win = _best_window_ratio(t_compact, ocr_compact)
+                r_tok = max((float(fuzz.ratio(tok, t_compact)) for tok in ocr_tokens), default=0.0)
+                score = max(r_win * 0.96, r_tok)
+
+        if score >= 76.0 and score > best_score:
             best_score = score
             best_term = term
 

@@ -79,6 +79,18 @@ def test_unit_helpers():
     s_short_false, _ = score_text_against_brand("website", ["Itaú"])
     assert s_short_false < 60.0
 
+    # Proteção anti-colisão entre marcas de apostas esportivas (bug real reportado: 1xBet != Betano!)
+    assert score_text_against_brand("XBET", ["Betano"])[0] == 0.0
+    assert score_text_against_brand("1XBET", ["Betano"])[0] == 0.0
+    assert score_text_against_brand("1XBET", ["Superbet"])[0] == 0.0
+    assert score_text_against_brand("7KBETBR", ["Betano"])[0] == 0.0
+    assert score_text_against_brand("7KBETBR", ["Betnacional"])[0] == 0.0
+    # Verdadeiros positivos reais de placas devem continuar passando com alta nota!
+    assert score_text_against_brand("BRASILEIRAO BETANO", ["Betano"])[0] >= 90.0
+    assert score_text_against_brand("betnacionalgetnacnal", ["Betnacional"])[0] >= 90.0
+    assert score_text_against_brand("LISUPERRETE", ["Superbet"])[0] >= 75.0
+    assert score_text_against_brand("ASSAI ATACADISTA", ["Assaí"])[0] >= 90.0
+
 
 def test_auth_protection_and_login(client):
     tc, _ = client
