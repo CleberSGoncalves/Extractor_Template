@@ -166,6 +166,28 @@ def run_e2e(screenshot_dir: Path | None = None) -> None:
             assert page.locator("#timeline-heatmap .hm-cell").count() == 60, "Mapa de Calor da timeline não renderizou!"
             assert page.locator(".det-card .sharp-badge").count() >= 2, "Selo de nitidez ausente nos cards!"
             assert not page.is_disabled("#btn-report-pdf"), "Botão Relatório PDF deveria estar habilitado!"
+
+            # Teste de stress anti-overflow horizontal: duplica 20 chips na Live Strip e garante zero expansão!
+            overflow_chk = page.evaluate(
+                """() => {
+                    const track = document.querySelector('#live-strip-track');
+                    const sample = track.firstElementChild;
+                    if (sample) {
+                        for (let i = 0; i < 18; i++) track.appendChild(sample.cloneNode(true));
+                    }
+                    const detCol = document.querySelector('.detections-column').getBoundingClientRect();
+                    const mainEl = document.querySelector('.main-content');
+                    return {
+                        docScrollW: document.documentElement.scrollWidth,
+                        mainScrollW: mainEl.scrollWidth,
+                        mainClientW: mainEl.clientWidth,
+                        detRight: detCol.right,
+                        vw: window.innerWidth
+                    };
+                }"""
+            )
+            assert overflow_chk["docScrollW"] <= overflow_chk["vw"], f"Página cresceu horizontalmente: {overflow_chk}"
+            assert overflow_chk["detRight"] <= overflow_chk["vw"], f"Coluna direita foi empurrada para fora: {overflow_chk}"
             if screenshot_dir:
                 page.screenshot(path=str(screenshot_dir / "03_process_completed.png"))
 

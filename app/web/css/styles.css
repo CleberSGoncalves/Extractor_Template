@@ -245,8 +245,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
 .user-meta { font-size: 10px; color: var(--text-muted); }
 
 /* ==================== MAIN CONTENT & CARDS ==================== */
-.main-content { flex: 1; overflow-y: auto; padding: 14px 18px; }
-.tab-pane { display: none; height: 100%; }
+.main-content { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 14px 18px; }
+.tab-pane { display: none; height: 100%; min-width: 0; max-width: 100%; }
 .tab-pane.active { display: flex; flex-direction: column; gap: 12px; }
 
 .card {
@@ -254,6 +254,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 14px 16px;
+  min-width: 0;
+  max-width: 100%;
 }
 .panel-header {
   display: flex; align-items: center; justify-content: space-between;
@@ -265,11 +267,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
 /* ==================== ABA 1: PROCESSAMENTO DE VÍDEO ==================== */
 .control-deck {
   display: grid;
-  grid-template-columns: 1.1fr 1.6fr 1.35fr;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, 1.35fr);
   gap: 16px;
   flex-shrink: 0;
 }
-.deck-group { display: flex; flex-direction: column; gap: 7px; }
+.deck-group { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .deck-label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.7px; color: var(--primary); }
 .video-meta-strip {
   font-size: 11.5px; color: var(--text-muted);
@@ -351,12 +353,14 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
 
 .process-grid {
   display: grid;
-  grid-template-columns: 1.55fr 1fr;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   gap: 14px;
   flex: 1;
   min-height: 460px;
+  min-width: 0;
+  max-width: 100%;
 }
-.player-column, .detections-column { display: flex; flex-direction: column; min-height: 0; }
+.player-column, .detections-column { display: flex; flex-direction: column; min-height: 0; min-width: 0; max-width: 100%; overflow: hidden; }
 
 .status-badge {
   font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 99px;
@@ -1120,6 +1124,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 .strip-label {
   font-size: 10.5px;
@@ -1127,12 +1134,15 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
   color: #67e8f9;
   text-transform: uppercase;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .live-strip-track {
   display: flex;
   gap: 7px;
   overflow-x: auto;
-  flex: 1;
+  flex: 1 1 0%;
+  width: 0;
+  min-width: 0;
   padding-bottom: 2px;
 }
 .strip-chip {

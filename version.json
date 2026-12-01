@@ -1,10 +1,10 @@
 {
   "app_name": "Extractor Template",
   "organization": "IBOPE Repucom",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "release_date": "2026-12-01",
   "repo": "CleberSGoncalves/Extractor_Template",
-  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.2/Extractor_Template.zip",
-  "sha256": "bd76263121cda63838c7fc8dc20a55f6d0374eb97b0961a1431642ecff607214",
-  "release_notes": "v1.1.2: Auto-Updater definitivo para rede corporativa Grupo IBOPE (User-Agent Chrome padrao Monitor_Esportes, fallback .NET WinHTTP/proxy corporativo, curl silencioso e swap blindado via explorer.exe)."
+  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.3/Extractor_Template.zip",
+  "sha256": "e56f4ddbb66c0c545c88e4527e0d567916cfc1e4386bd65983eac4f6e5168b87",
+  "release_notes": "v1.1.3: Correcao definitiva de overflow horizontal na Esteira Ao Vivo (Live Strip) e CSS Grid (minmax(0, ...)), mantendo a coluna de Marcas Localizadas sempre travada dentro da tela mesmo com dezenas de capturas."
 }
