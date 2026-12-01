@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -101,9 +102,15 @@ class AutoUpdater:
                 remote_ver = str(rel_data.get("tag_name") or APP_VERSION).lstrip("vV")
                 dl_url = ""
                 for asset in rel_data.get("assets") or []:
-                    if str(asset.get("name", "")).lower().endswith(".exe"):
+                    aname = str(asset.get("name", "")).lower()
+                    if aname.endswith(".zip"):
                         dl_url = asset.get("browser_download_url", "")
                         break
+                if not dl_url:
+                    for asset in rel_data.get("assets") or []:
+                        if str(asset.get("name", "")).lower().endswith(".exe"):
+                            dl_url = asset.get("browser_download_url", "")
+                            break
                 payload = {
                     "version": remote_ver,
                     "release_notes": rel_data.get("body", ""),
@@ -161,9 +168,109 @@ class AutoUpdater:
         t.start()
         return {"ok": True, "message": "Download da atualização iniciado em segundo plano."}
 
+    def _download_headers(self) -> Dict[str, str]:
+        return {
+            "Accept": "*/*",
+            "User-Agent": f"ExtractorTemplate/{APP_VERSION}",
+            "Connection": "close",
+        }
+
+    def _download_file_resilient(self, url: str, dest: Path) -> str:
+        """
+        Baixa arquivo com retry + HTTP Range resume e fallback via curl.exe nativo do Windows
+        (contorna proxies corporativos que derrubam conexões longas ou interceptam SSL).
+        Retorna o SHA-256 hexadecimal do arquivo baixado.
+        """
+        import urllib3
+
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+        dest.unlink(missing_ok=True)
+        last_exc: Optional[Exception] = None
+
+        # 1) Tentativas via requests com Range resume
+        for attempt in range(1, 4):
+            try:
+                existing = dest.stat().st_size if dest.exists() else 0
+                hdrs = self._download_headers()
+                if existing > 0:
+                    hdrs["Range"] = f"bytes={existing}-"
+
+                with requests.get(
+                    url, headers=hdrs, stream=True, timeout=(15, 60), verify=False, allow_redirects=True
+                ) as resp:
+                    if resp.status_code == 416:
+                        break
+                    resp.raise_for_status()
+                    is_partial = resp.status_code == 206
+                    if existing > 0 and not is_partial:
+                        existing = 0
+                        dest.unlink(missing_ok=True)
+
+                    cl = int(resp.headers.get("content-length", 0))
+                    total = (existing + cl) if is_partial and cl > 0 else cl
+                    downloaded = existing
+
+                    mode = "ab" if is_partial else "wb"
+                    with dest.open(mode) as fh:
+                        for chunk in resp.iter_content(chunk_size=512 * 1024):
+                            if not chunk:
+                                continue
+                            fh.write(chunk)
+                            downloaded += len(chunk)
+                            if total > 0:
+                                pct = min(98, int(downloaded * 100 / total))
+                                with self._lock:
+                                    self._status["progress_pct"] = pct
+
+                if dest.exists() and dest.stat().st_size > 0:
+                    if total == 0 or dest.stat().st_size >= total:
+                        last_exc = None
+                        break
+                    raise RuntimeError(f"Download incompleto ({dest.stat().st_size}/{total} bytes).")
+            except Exception as exc:
+                last_exc = exc
+                time.sleep(1.2 * attempt)
+
+        # 2) Fallback via curl.exe nativo do Windows (usa pilha corporativa WinHTTP/SChannel)
+        if last_exc is not None:
+            dest.unlink(missing_ok=True)
+            with self._lock:
+                self._status["message"] = "Tentando download via cliente nativo Windows (proxy corporativo)..."
+            proc = subprocess.run(
+                [
+                    "curl.exe",
+                    "-L",
+                    "-k",
+                    "--fail",
+                    "--retry",
+                    "3",
+                    "--retry-delay",
+                    "2",
+                    "-o",
+                    str(dest),
+                    url,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=300,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if proc.returncode != 0 or not dest.exists() or dest.stat().st_size == 0:
+                err_tail = (proc.stderr or str(last_exc)).strip()[:240]
+                raise RuntimeError(f"Download bloqueado ou interrompido na rede: {err_tail}")
+
+        # Calcula SHA-256 final em disco
+        hasher = hashlib.sha256()
+        with dest.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest().lower()
+
     def _download_and_swap_worker(self, url: str, expected_sha256: str, user: str) -> None:
         app_dir = get_app_dir()
         current_exe = Path(sys.executable).resolve()
+        is_zip = url.lower().split("?", 1)[0].endswith(".zip")
+        downloaded_path = app_dir / (f"{current_exe.stem}_update.zip" if is_zip else f"{current_exe.stem}_new.exe")
         staged_exe = app_dir / f"{current_exe.stem}_new.exe"
 
         try:
@@ -172,29 +279,27 @@ class AutoUpdater:
                     {"state": "downloading", "progress_pct": 0, "message": "Baixando nova versão..."}
                 )
 
-            hasher = hashlib.sha256()
-            with self._http_get(url, stream=True, timeout=60) as resp:
-                resp.raise_for_status()
-                total = int(resp.headers.get("content-length", 0))
-                downloaded = 0
-                with staged_exe.open("wb") as fh:
-                    for chunk in resp.iter_content(chunk_size=512 * 1024):
-                        if not chunk:
-                            continue
-                        fh.write(chunk)
-                        hasher.update(chunk)
-                        downloaded += len(chunk)
-                        if total > 0:
-                            pct = min(99, int(downloaded * 100 / total))
-                            with self._lock:
-                                self._status["progress_pct"] = pct
-
-            actual_sha = hasher.hexdigest().lower()
+            actual_sha = self._download_file_resilient(url, downloaded_path)
             if expected_sha256 and actual_sha != expected_sha256:
-                staged_exe.unlink(missing_ok=True)
+                downloaded_path.unlink(missing_ok=True)
                 raise RuntimeError(
                     f"Falha na integridade SHA-256! Esperado {expected_sha256[:12]}..., obtido {actual_sha[:12]}..."
                 )
+
+            if is_zip:
+                with self._lock:
+                    self._status.update({"progress_pct": 99, "message": "Extraindo executável validado (.zip)..."})
+                with zipfile.ZipFile(downloaded_path, "r") as zf:
+                    exe_member = next(
+                        (n for n in zf.namelist() if n.lower().endswith(".exe")),
+                        None,
+                    )
+                    if not exe_member:
+                        raise RuntimeError("Pacote .zip da atualização não contém arquivo .exe.")
+                    with zf.open(exe_member) as src, staged_exe.open("wb") as dst:
+                        while buf := src.read(1024 * 1024):
+                            dst.write(buf)
+                downloaded_path.unlink(missing_ok=True)
 
             with self._lock:
                 self._status.update(
@@ -207,6 +312,7 @@ class AutoUpdater:
             self.logger.log("Atualização validada. Iniciando substituição segura do executável.", "UPDATE", "UPDATER", user=user)
             self._launch_swap_script(current_exe, staged_exe)
         except Exception as exc:
+            downloaded_path.unlink(missing_ok=True)
             msg = f"Falha ao baixar/aplicar atualização: {exc}"
             with self._lock:
                 self._status.update({"state": "error", "message": msg})

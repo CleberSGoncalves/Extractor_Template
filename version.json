@@ -1,10 +1,10 @@
 {
   "app_name": "Extractor Template",
   "organization": "IBOPE Repucom",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "release_date": "2026-12-01",
   "repo": "CleberSGoncalves/Extractor_Template",
-  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.0.3/Extractor_Template.exe",
-  "sha256": "cfdffbda1740275488279e4e7c99448478faca92d2e07b73a727dbabe798b88b",
-  "release_notes": "v1.0.3: Janela abre maximizada por padrao, barra superior 100% responsiva (sem cortar nome/Sair em DPI 125%/150%), versao lida direto do .exe embutido e suporte a GitHub Token para repositorios privados."
+  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.0.4/Extractor_Template.zip",
+  "sha256": "6782c6fee6008402c84309702327d6968bbba8b650b44f71fac88dd2259c7b77",
+  "release_notes": "v1.0.4: Auto-Updater corporativo via pacote .zip com retomada HTTP Range, validacao SHA-256, fallback nativo Windows curl.exe para proxies corporativos e melhoria visual do modal de atualizacao."
 }

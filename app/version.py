@@ -8,7 +8,7 @@ from pathlib import Path
 
 APP_NAME = "Extractor Template"
 ORGANIZATION = "IBOPE Repucom"
-DEFAULT_VERSION = "1.0.3"
+DEFAULT_VERSION = "1.0.4"
 DEFAULT_GITHUB_REPO = "CleberSGoncalves/Extractor_Template"
 
 

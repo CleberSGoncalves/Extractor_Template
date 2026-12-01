@@ -1598,7 +1598,7 @@
     // Modal Rápido de Atualização
     if ($("m-upd-cur")) {
       $("m-upd-cur").textContent = curVer;
-      $("m-upd-remote").textContent = st.state === "error" ? "Indisponível" : remVer;
+      $("m-upd-remote").textContent = (st.state === "error" && !st.update_available) ? "Indisponível" : remVer;
       const mStatus = $("m-upd-status");
       mStatus.textContent = statusText || "Pronto para verificar.";
       mStatus.className = `inline-alert ${st.state === "error" ? "error" : (st.update_available || st.state === "up_to_date" || st.state === "ready" ? "success" : "info")}`;
