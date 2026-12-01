@@ -18,6 +18,12 @@ from app.core.log_manager import LogManager
 from app.version import APP_VERSION, get_app_dir, is_frozen
 
 
+CHROME_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+)
+
+
 def parse_semver(version_str: str) -> Tuple[int, ...]:
     cleaned = (version_str or "0.0.0").strip().lstrip("vV")
     parts = []
@@ -52,7 +58,12 @@ class AutoUpdater:
             return dict(self._status)
 
     def _headers(self) -> Dict[str, str]:
-        headers = {"Accept": "application/json", "User-Agent": f"ExtractorTemplate/{APP_VERSION}"}
+        headers = {
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+            "User-Agent": CHROME_UA,
+            "Cache-Control": "no-cache",
+        }
         token = self.config.get_github_token()
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -169,16 +180,19 @@ class AutoUpdater:
         return {"ok": True, "message": "Download da atualização iniciado em segundo plano."}
 
     def _download_headers(self) -> Dict[str, str]:
+        # Exatamente o padrão comprovado na rede corporativa Grupo IBOPE (Monitor_Esportes)
         return {
-            "Accept": "*/*",
-            "User-Agent": f"ExtractorTemplate/{APP_VERSION}",
-            "Connection": "close",
+            "User-Agent": CHROME_UA,
+            "Accept": "application/octet-stream,application/zip,application/vnd.github.v3+json,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
         }
 
     def _download_file_resilient(self, url: str, dest: Path) -> str:
         """
-        Baixa arquivo com retry + HTTP Range resume e fallback via curl.exe nativo do Windows
-        (contorna proxies corporativos que derrubam conexões longas ou interceptam SSL).
+        Baixa arquivo usando:
+        1) requests com User-Agent Chrome (padrão comprovado do Monitor_Esportes na rede IBOPE) + retry/Range;
+        2) Fallback PowerShell/.NET WebClient (herda proxy corporativo PAC/NTLM do Windows automaticamente);
+        3) Fallback curl.exe -sS com User-Agent Chrome.
         Retorna o SHA-256 hexadecimal do arquivo baixado.
         """
         import urllib3
@@ -187,7 +201,7 @@ class AutoUpdater:
         dest.unlink(missing_ok=True)
         last_exc: Optional[Exception] = None
 
-        # 1) Tentativas via requests com Range resume
+        # 1) Tentativas via requests (padrão Monitor_Esportes com User-Agent Chrome + Range resume)
         for attempt in range(1, 4):
             try:
                 existing = dest.stat().st_size if dest.exists() else 0
@@ -196,7 +210,7 @@ class AutoUpdater:
                     hdrs["Range"] = f"bytes={existing}-"
 
                 with requests.get(
-                    url, headers=hdrs, stream=True, timeout=(15, 60), verify=False, allow_redirects=True
+                    url, headers=hdrs, stream=True, timeout=(20, 120), verify=False, allow_redirects=True
                 ) as resp:
                     if resp.status_code == 416:
                         break
@@ -212,7 +226,7 @@ class AutoUpdater:
 
                     mode = "ab" if is_partial else "wb"
                     with dest.open(mode) as fh:
-                        for chunk in resp.iter_content(chunk_size=512 * 1024):
+                        for chunk in resp.iter_content(chunk_size=1024 * 1024):
                             if not chunk:
                                 continue
                             fh.write(chunk)
@@ -231,20 +245,47 @@ class AutoUpdater:
                 last_exc = exc
                 time.sleep(1.2 * attempt)
 
-        # 2) Fallback via curl.exe nativo do Windows (usa pilha corporativa WinHTTP/SChannel)
+        # 2) Fallback via .NET WebClient (herda proxy corporativo PAC/NTLM e credenciais Windows do usuário)
         if last_exc is not None:
             dest.unlink(missing_ok=True)
             with self._lock:
-                self._status["message"] = "Tentando download via cliente nativo Windows (proxy corporativo)..."
+                self._status["message"] = "Tentando download via pilha corporativa do Windows (.NET/WinHTTP)..."
+            ps_script = (
+                "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
+                "[System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true}; "
+                "$wc = New-Object System.Net.WebClient; "
+                "$wc.Proxy = [System.Net.WebRequest]::GetSystemWebProxy(); "
+                "$wc.Proxy.Credentials = [System.Net.CredentialCache]::DefaultNetworkCredentials; "
+                f"$wc.Headers.Add('User-Agent', '{CHROME_UA}'); "
+                f"$wc.DownloadFile('{url}', '{str(dest)}')"
+            )
+            proc_ps = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                timeout=300,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if proc_ps.returncode == 0 and dest.exists() and dest.stat().st_size > 0:
+                last_exc = None
+            else:
+                last_exc = RuntimeError((proc_ps.stderr or proc_ps.stdout or str(last_exc)).strip()[:240])
+
+        # 3) Fallback final via curl.exe silencioso (-sS) com User-Agent Chrome
+        if last_exc is not None:
+            dest.unlink(missing_ok=True)
+            with self._lock:
+                self._status["message"] = "Tentando download alternativo via curl (Chrome UA)..."
             proc = subprocess.run(
                 [
                     "curl.exe",
+                    "-sS",
                     "-L",
                     "-k",
                     "--fail",
+                    "-A",
+                    CHROME_UA,
                     "--retry",
-                    "3",
-                    "--retry-delay",
                     "2",
                     "-o",
                     str(dest),
@@ -319,41 +360,65 @@ class AutoUpdater:
             self.logger.log(msg, "ERROR", "UPDATER", user=user)
 
     def _launch_swap_script(self, current_exe: Path, staged_exe: Path) -> None:
+        """Swap atômico no padrão comprovado do Monitor_Esportes (limpa _MEI do PATH e relança via explorer.exe)."""
         backup_exe = current_exe.with_suffix(".exe.bak")
         bat_path = current_exe.parent / "update_launcher.bat"
+        exe_name = current_exe.name
         pid = os.getpid()
 
         script = f"""@echo off
-setlocal
+setlocal enabledelayedexpansion
+set "_MEIPASS="
+set "_MEIPASS2="
+set "PYTHONHOME="
+set "PYTHONPATH="
+
 timeout /t 2 /nobreak >nul
-taskkill /PID {pid} /F >nul 2>&1
-set RETRIES=0
+taskkill /F /PID {pid} >nul 2>&1
+taskkill /F /T /IM "{exe_name}" >nul 2>&1
+timeout /t 2 /nobreak >nul
+
+if exist "{backup_exe}" del /F /Q "{backup_exe}" >nul 2>&1
+
+set /a RETRIES=0
 :waitloop
 if exist "{current_exe}" (
     move /Y "{current_exe}" "{backup_exe}" >nul 2>&1
-    if errorlevel 1 (
+    if exist "{current_exe}" (
         set /a RETRIES+=1
-        if %RETRIES% LSS 15 (
+        if !RETRIES! LSS 25 (
             timeout /t 1 /nobreak >nul
             goto waitloop
         )
     )
 )
+
 move /Y "{staged_exe}" "{current_exe}" >nul 2>&1
-if errorlevel 1 (
-    if exist "{backup_exe}" move /Y "{backup_exe}" "{current_exe}" >nul 2>&1
-    exit /b 1
+if not exist "{current_exe}" (
+    copy /Y "{staged_exe}" "{current_exe}" >nul 2>&1
+    del /F /Q "{staged_exe}" >nul 2>&1
 )
-start "" "{current_exe}"
+
+if exist "{current_exe}" (
+    del /F /Q "{backup_exe}" >nul 2>&1
+    timeout /t 2 /nobreak >nul
+    explorer.exe "{current_exe}"
+) else (
+    if exist "{backup_exe}" (
+        move /Y "{backup_exe}" "{current_exe}" >nul 2>&1
+        explorer.exe "{current_exe}"
+    )
+)
 timeout /t 2 /nobreak >nul
-del /F /Q "{backup_exe}" >nul 2>&1
-del /F /Q "%~f0" >nul 2>&1
+(goto) 2>nul & del /F /Q "%~f0" >nul 2>&1
 """
         bat_path.write_text(script, encoding="utf-8")
 
         env = os.environ.copy()
         for var in ("_MEIPASS", "_MEIPASS2", "PYTHONHOME", "PYTHONPATH"):
             env.pop(var, None)
+        if "PATH" in env:
+            env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if "_MEI" not in p)
 
         creation_flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
         subprocess.Popen(["cmd.exe", "/c", str(bat_path)], env=env, creationflags=creation_flags, close_fds=True)

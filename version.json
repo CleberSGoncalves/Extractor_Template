@@ -1,10 +1,10 @@
 {
   "app_name": "Extractor Template",
   "organization": "IBOPE Repucom",
-  "version": "1.1.0",
+  "version": "1.1.2",
   "release_date": "2026-12-01",
   "repo": "CleberSGoncalves/Extractor_Template",
-  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.0/Extractor_Template.zip",
-  "sha256": "bbdd2d8555ae5bc9088f8f7163b8600919b0bc09b7b0b5643d3a738dc172a0fb",
-  "release_notes": "v1.1.0: Modo Broadcast/VAR ao vivo (feixe laser, cantoneiras, Target Lock, Live Strip de recortes, Mapa de Calor na timeline, telemetria e alerta sonoro Web Audio), Fila em Lote de multiplos videos, Relatorio Executivo PDF (Share of Voice + evidencias), Dashboard de Historico e Gasto Gemini, Selo de Nitidez e Atalhos de Teclado no Inspetor."
+  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.2/Extractor_Template.zip",
+  "sha256": "bd76263121cda63838c7fc8dc20a55f6d0374eb97b0961a1431642ecff607214",
+  "release_notes": "v1.1.2: Auto-Updater definitivo para rede corporativa Grupo IBOPE (User-Agent Chrome padrao Monitor_Esportes, fallback .NET WinHTTP/proxy corporativo, curl silencioso e swap blindado via explorer.exe)."
 }
