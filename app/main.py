@@ -111,9 +111,10 @@ def run_desktop(headless: bool = False, port: int = 0) -> None:
     window = webview.create_window(
         title=window_title,
         url=f"http://127.0.0.1:{chosen_port}",
-        width=1420,
-        height=880,
-        min_size=(1100, 700),
+        width=1360,
+        height=840,
+        min_size=(1024, 660),
+        maximized=True,
         background_color="#070B14",
         text_select=True,
     )

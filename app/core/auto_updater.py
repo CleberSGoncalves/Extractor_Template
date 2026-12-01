@@ -93,7 +93,10 @@ class AutoUpdater:
                     timeout=10,
                 )
                 if rel_resp.status_code != 200:
-                    raise RuntimeError(f"Repositório/version.json não encontrado no GitHub (HTTP {resp.status_code}).")
+                    raise RuntimeError(
+                        f"Repositório '{repo}' ou version.json não encontrado no GitHub (HTTP {resp.status_code}). "
+                        "Se o repositório for privado, informe o GitHub Token em Configurações > Atualização Remota."
+                    )
                 rel_data = rel_resp.json()
                 remote_ver = str(rel_data.get("tag_name") or APP_VERSION).lstrip("vV")
                 dl_url = ""

@@ -102,6 +102,25 @@ def run_e2e(screenshot_dir: Path | None = None) -> None:
             assert page.is_visible("#topbar-update-pill"), "Botão de atualização/versão no topo direito deve estar visível!"
             assert "v1." in (page.text_content("#topbar-ver-text") or ""), "Número da versão deve aparecer no topo direito!"
 
+            # Validação rigorosa anti-corte da topbar em resoluções menores (DPI 125% / 150% Windows)
+            for vw, vh in [(1280, 720), (1120, 700)]:
+                page.set_viewport_size({"width": vw, "height": vh})
+                page.wait_for_timeout(150)
+                bounds = page.evaluate(
+                    """() => {
+                        const rSair = document.querySelector('#logout-btn').getBoundingClientRect();
+                        const rUpd = document.querySelector('#topbar-update-pill').getBoundingClientRect();
+                        const rUser = document.querySelector('#user-display-name').getBoundingClientRect();
+                        return { sairRight: rSair.right, updRight: rUpd.right, userRight: rUser.right, vw: window.innerWidth };
+                    }"""
+                )
+                assert bounds["sairRight"] <= bounds["vw"], f"Botão Sair cortado em {vw}px: {bounds}"
+                assert bounds["updRight"] <= bounds["vw"], f"Botão Atualizar cortado em {vw}px: {bounds}"
+                assert bounds["userRight"] <= bounds["vw"], f"Nome do usuário cortado em {vw}px: {bounds}"
+                if screenshot_dir and vw == 1120:
+                    page.screenshot(path=str(screenshot_dir / "00_topbar_1120px.png"))
+            page.set_viewport_size({"width": 1440, "height": 900})
+
             # 2) Aba Cadastro de Marcas: cadastra Havaianas e Itaú
             page.click('.nav-tab[data-tab="brands"]')
             page.wait_for_selector("#brand-name-input")

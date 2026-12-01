@@ -1389,6 +1389,7 @@
 
       // Updater
       $("cfg-github-repo").value = s.updater?.github_repo || "CleberSGoncalves/Extractor_Template";
+      if ($("cfg-github-token")) $("cfg-github-token").value = s.updater?.github_token_masked || "";
 
       // LDAP
       $("cfg-ldap-domain").value = ldapRes.domain || "grupoibope.corp";
@@ -1493,6 +1494,7 @@
         },
         updater: {
           github_repo: $("cfg-github-repo").value.trim(),
+          github_token: $("cfg-github-token") ? $("cfg-github-token").value.trim() : "",
         },
       };
       const res = await api("/api/settings", { method: "PUT", json: payload });
@@ -1618,12 +1620,12 @@
       actTxt.textContent = `⬇️ ${pct}%`;
     } else if (st.update_available) {
       pill.classList.add("has-update");
-      actTxt.textContent = `⬆️ Atualizar (${remVer})`;
+      actTxt.textContent = `⬆️ ${remVer}`;
       pill.title = `Nova versão ${remVer} disponível! Clique para atualizar.`;
     } else if (st.state === "checking") {
       actTxt.textContent = "⏳";
     } else {
-      actTxt.textContent = "🔄 Atualizar";
+      actTxt.textContent = "🔄";
       pill.title = `Versão instalada ${curVer} — Clique para verificar atualizações no GitHub`;
     }
   }

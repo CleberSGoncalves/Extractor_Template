@@ -88,30 +88,30 @@
       </div>
 
       <nav class="main-nav" role="tablist">
-        <button class="nav-tab active" data-tab="process" role="tab">
-          <span class="tab-ico">🎬</span> Processamento de Vídeo
+        <button class="nav-tab active" data-tab="process" role="tab" title="Processamento de Vídeo">
+          <span class="tab-ico">🎬</span> Processamento
         </button>
-        <button class="nav-tab" data-tab="brands" role="tab">
-          <span class="tab-ico">🏷️</span> Cadastro de Marcas
+        <button class="nav-tab" data-tab="brands" role="tab" title="Cadastro de Marcas">
+          <span class="tab-ico">🏷️</span> Marcas
         </button>
-        <button class="nav-tab" data-tab="templates" role="tab">
-          <span class="tab-ico">🖼️</span> Consulta de Templates
+        <button class="nav-tab" data-tab="templates" role="tab" title="Consulta de Templates">
+          <span class="tab-ico">🖼️</span> Templates
         </button>
-        <button class="nav-tab" data-tab="logs" role="tab">
+        <button class="nav-tab" data-tab="logs" role="tab" title="Logs do Sistema">
           <span class="tab-ico">📜</span> Logs
         </button>
-        <button class="nav-tab" data-tab="settings" role="tab">
-          <span class="tab-ico">⚙️</span> Configurações
+        <button class="nav-tab" data-tab="settings" role="tab" title="Configurações">
+          <span class="tab-ico">⚙️</span> Config
         </button>
-        <button class="nav-tab" data-tab="guide" role="tab">
-          <span class="tab-ico">📖</span> Como Funciona
+        <button class="nav-tab" data-tab="guide" role="tab" title="Como Funciona (Infográfico)">
+          <span class="tab-ico">📖</span> Guia
         </button>
       </nav>
 
       <div class="topbar-right">
         <button id="topbar-update-pill" class="update-pill" title="Versão instalada — Clique para verificar ou aplicar atualizações">
-          <span id="topbar-ver-text">v1.0.2</span>
-          <span id="topbar-upd-action">🔄 Atualizar</span>
+          <span id="topbar-ver-text">v1.0.3</span>
+          <span id="topbar-upd-action">🔄</span>
         </button>
         <div id="topbar-hw-badge" class="hw-pill" title="Aceleração local desta estação">CPU</div>
         <div class="user-chip">
@@ -616,12 +616,18 @@
             <hr class="divider" />
             <div class="card-title-icon">🚀 <h3>Atualização Remota (GitHub)</h3></div>
             <div class="stack-form">
-              <div class="form-group">
-                <label for="cfg-github-repo">Repositório GitHub (owner/repo)</label>
-                <input id="cfg-github-repo" type="text" value="CleberSGoncalves/Extractor_Template" />
+              <div class="two-input-row">
+                <div class="form-group">
+                  <label for="cfg-github-repo">Repositório GitHub (owner/repo)</label>
+                  <input id="cfg-github-repo" type="text" value="CleberSGoncalves/Extractor_Template" />
+                </div>
+                <div class="form-group">
+                  <label for="cfg-github-token">GitHub Token (se repo privado)</label>
+                  <input id="cfg-github-token" type="password" placeholder="Opcional (ghp_...)" />
+                </div>
               </div>
               <div id="updater-status-box" class="updater-box">
-                <div>Versão instalada: <strong id="upd-cur-ver">v1.0.2</strong></div>
+                <div>Versão instalada: <strong id="upd-cur-ver">v1.0.3</strong></div>
                 <div id="upd-msg" class="muted small">Clique em verificar para consultar o GitHub.</div>
                 <div id="upd-progress-wrap" class="progress-bar-track hidden" style="margin-top:6px;">
                   <div id="upd-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
@@ -1176,7 +1182,7 @@
         <div class="cost-hero" style="grid-template-columns: 1fr 1fr;">
           <div class="cost-card">
             <span>Versão Instalada</span>
-            <strong id="m-upd-cur">v1.0.2</strong>
+            <strong id="m-upd-cur">v1.0.3</strong>
           </div>
           <div class="cost-card accent">
             <span>Versão no GitHub</span>

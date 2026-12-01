@@ -8,7 +8,7 @@ from pathlib import Path
 
 APP_NAME = "Extractor Template"
 ORGANIZATION = "IBOPE Repucom"
-DEFAULT_VERSION = "1.0.2"
+DEFAULT_VERSION = "1.0.3"
 DEFAULT_GITHUB_REPO = "CleberSGoncalves/Extractor_Template"
 
 
@@ -31,10 +31,10 @@ def get_app_dir() -> Path:
 
 
 def get_version_info() -> dict:
-    """Lê version.json (prioriza arquivo ao lado do executável, fallback no bundle)."""
+    """Lê version.json embutido no executável (evita ficar preso a version.json antigo solto na pasta)."""
     candidates = [
-        get_app_dir() / "version.json",
         get_bundle_dir() / "version.json",
+        get_app_dir() / "version.json",
     ]
     for path in candidates:
         if path.exists():
