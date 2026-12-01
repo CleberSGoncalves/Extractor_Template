@@ -168,15 +168,15 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
   height: 58px;
   background: rgba(15, 23, 42, 0.96);
   border-bottom: 1px solid var(--border);
-  padding: 0 18px;
+  padding: 0 12px;
   display: flex; align-items: center; justify-content: space-between;
-  gap: 14px; flex-shrink: 0;
+  gap: 8px; flex-shrink: 0;
 }
-.topbar-left { display: flex; align-items: center; gap: 10px; }
-.mini-logo svg { width: 32px; height: 32px; display: block; }
-.brand-title-wrap { display: flex; flex-direction: column; line-height: 1.1; }
-.app-title { font-weight: 800; font-size: 14.5px; }
-.app-subtitle { font-size: 10px; color: var(--primary); font-weight: 700; letter-spacing: 1px; }
+.topbar-left { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.mini-logo svg { width: 30px; height: 30px; display: block; }
+.brand-title-wrap { display: flex; flex-direction: column; line-height: 1.1; white-space: nowrap; }
+.app-title { font-weight: 800; font-size: 13.5px; }
+.app-subtitle { font-size: 9.5px; color: var(--primary); font-weight: 700; letter-spacing: 0.9px; }
 
 .main-nav { display: flex; gap: 3px; background: rgba(7, 11, 20, 0.65); padding: 4px; border-radius: 10px; border: 1px solid var(--border); }
 .nav-tab {
@@ -195,9 +195,31 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
   white-space: nowrap;
 }
 .update-pill {
-  font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 99px;
-  background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.5);
-  cursor: pointer; animation: pulse 2s infinite;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 99px;
+  background: rgba(30, 41, 59, 0.9);
+  color: #cbd5e1;
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+.update-pill:hover { border-color: var(--primary); color: #67e8f9; }
+.update-pill.has-update {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.6);
+  animation: pulse 2s infinite;
+}
+.update-pill.downloading {
+  background: rgba(6, 182, 212, 0.2);
+  color: #67e8f9;
+  border-color: rgba(6, 182, 212, 0.55);
 }
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.65; } }
 
@@ -209,7 +231,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
   display: flex; align-items: center; justify-content: center;
 }
 .user-info { display: flex; flex-direction: column; line-height: 1.15; }
-.user-name { font-size: 12px; font-weight: 700; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-name { font-size: 12px; font-weight: 700; max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-meta { font-size: 10px; color: var(--text-muted); }
 
 /* ==================== MAIN CONTENT & CARDS ==================== */

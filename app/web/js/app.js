@@ -270,8 +270,13 @@
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
-    // Update pill
-    $("topbar-update-pill").addEventListener("click", () => switchTab("settings"));
+    // Update pill sempre visível no topo direito -> abre modal rápido e checa atualização
+    $("topbar-update-pill").addEventListener("click", async () => {
+      $("modal-updater").classList.remove("hidden");
+      await checkUpdatesNow();
+    });
+    $("btn-m-upd-check").addEventListener("click", checkUpdatesNow);
+    $("btn-m-upd-apply").addEventListener("click", applyUpdateNow);
 
     // Modais fechar
     document.querySelectorAll(".modal-close").forEach((btn) => {
@@ -1573,21 +1578,53 @@
   }
 
   function renderUpdaterStatus(st) {
-    $("upd-cur-ver").textContent = `v${st.current_version || "1.0.1"}`;
+    const curVer = `v${st.current_version || "1.0.1"}`;
+    const remVer = st.remote_version ? `v${st.remote_version}` : curVer;
     const pct = st.progress_pct || 0;
-    $("upd-msg").textContent = st.state === "downloading" ? `Baixando atualização... ${pct}%` : (st.message || "");
+    const statusText = st.state === "downloading" ? `Baixando atualização... ${pct}%` : (st.message || "");
+
+    // Aba Configurações
+    $("upd-cur-ver").textContent = curVer;
+    $("upd-msg").textContent = statusText;
     const pWrap = $("upd-progress-wrap");
     if (pWrap) {
       pWrap.classList.toggle("hidden", st.state !== "downloading" && st.state !== "ready");
       $("upd-progress-fill").style.width = `${pct}%`;
     }
     $("btn-apply-update").classList.toggle("hidden", !st.update_available || st.state === "downloading");
+
+    // Modal Rápido de Atualização
+    if ($("m-upd-cur")) {
+      $("m-upd-cur").textContent = curVer;
+      $("m-upd-remote").textContent = st.state === "error" ? "Indisponível" : remVer;
+      const mStatus = $("m-upd-status");
+      mStatus.textContent = statusText || "Pronto para verificar.";
+      mStatus.className = `inline-alert ${st.state === "error" ? "error" : (st.update_available || st.state === "up_to_date" || st.state === "ready" ? "success" : "info")}`;
+      $("m-upd-notes").textContent = st.release_notes ? `Novidades: ${st.release_notes}` : "";
+      $("m-upd-progress-wrap").classList.toggle("hidden", st.state !== "downloading" && st.state !== "ready");
+      $("m-upd-progress-fill").style.width = `${pct}%`;
+      $("btn-m-upd-apply").classList.toggle("hidden", !st.update_available || st.state === "downloading");
+    }
+
+    // Botão fixo no topo direito (sempre visível com a versão!)
     const pill = $("topbar-update-pill");
-    if (st.update_available) {
-      pill.textContent = `⬆️ v${st.remote_version} disponível`;
-      pill.classList.remove("hidden");
+    const verTxt = $("topbar-ver-text");
+    const actTxt = $("topbar-upd-action");
+    verTxt.textContent = curVer;
+    pill.classList.remove("has-update", "downloading");
+
+    if (st.state === "downloading") {
+      pill.classList.add("downloading");
+      actTxt.textContent = `⬇️ ${pct}%`;
+    } else if (st.update_available) {
+      pill.classList.add("has-update");
+      actTxt.textContent = `⬆️ Atualizar (${remVer})`;
+      pill.title = `Nova versão ${remVer} disponível! Clique para atualizar.`;
+    } else if (st.state === "checking") {
+      actTxt.textContent = "⏳";
     } else {
-      pill.classList.add("hidden");
+      actTxt.textContent = "🔄 Atualizar";
+      pill.title = `Versão instalada ${curVer} — Clique para verificar atualizações no GitHub`;
     }
   }
 

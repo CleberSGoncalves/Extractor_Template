@@ -109,8 +109,9 @@
       </nav>
 
       <div class="topbar-right">
-        <button id="topbar-update-pill" class="update-pill hidden" title="Nova versão disponível no GitHub">
-          ⬆️ Nova versão
+        <button id="topbar-update-pill" class="update-pill" title="Versão instalada — Clique para verificar ou aplicar atualizações">
+          <span id="topbar-ver-text">v1.0.2</span>
+          <span id="topbar-upd-action">🔄 Atualizar</span>
         </button>
         <div id="topbar-hw-badge" class="hw-pill" title="Aceleração local desta estação">CPU</div>
         <div class="user-chip">
@@ -620,7 +621,7 @@
                 <input id="cfg-github-repo" type="text" value="CleberSGoncalves/Extractor_Template" />
               </div>
               <div id="updater-status-box" class="updater-box">
-                <div>Versão instalada: <strong id="upd-cur-ver">v1.0.1</strong></div>
+                <div>Versão instalada: <strong id="upd-cur-ver">v1.0.2</strong></div>
                 <div id="upd-msg" class="muted small">Clique em verificar para consultar o GitHub.</div>
                 <div id="upd-progress-wrap" class="progress-bar-track hidden" style="margin-top:6px;">
                   <div id="upd-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
@@ -1160,6 +1161,39 @@
       <div class="modal-footer">
         <button id="btn-tpl-promote" class="btn btn-secondary">⭐ Usar como Logo de Referência</button>
         <button id="btn-tpl-delete-item" class="btn btn-danger">🗑️ Excluir Recorte</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 5: ATUALIZAÇÃO REMOTA (GITHUB) ==================== -->
+  <div id="modal-updater" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <h3>🚀 Atualização do Extractor Template</h3>
+        <button class="btn-icon modal-close" data-close="modal-updater">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="cost-hero" style="grid-template-columns: 1fr 1fr;">
+          <div class="cost-card">
+            <span>Versão Instalada</span>
+            <strong id="m-upd-cur">v1.0.2</strong>
+          </div>
+          <div class="cost-card accent">
+            <span>Versão no GitHub</span>
+            <strong id="m-upd-remote">...</strong>
+          </div>
+        </div>
+        <div id="m-upd-status" class="inline-alert info" style="margin-bottom:10px;">
+          Verificando atualizações no GitHub...
+        </div>
+        <div id="m-upd-notes" class="muted small" style="white-space: pre-wrap; margin-bottom:10px;"></div>
+        <div id="m-upd-progress-wrap" class="progress-bar-track hidden">
+          <div id="m-upd-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-m-upd-check" class="btn btn-secondary">🔄 Verificar Novamente</button>
+        <button id="btn-m-upd-apply" class="btn btn-success hidden">⬇️ Baixar e Atualizar Agora</button>
       </div>
     </div>
   </div>

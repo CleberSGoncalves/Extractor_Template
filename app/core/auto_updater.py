@@ -58,14 +58,17 @@ class AutoUpdater:
         return headers
 
     def _http_get(self, url: str, stream: bool = False, timeout: int = 15):
-        """GET resiliente para redes corporativas (fallback para SSL proxy se necessário)."""
+        """GET resiliente para redes corporativas com proxy SSL (fallback automático verify=False)."""
         try:
             return requests.get(url, headers=self._headers(), stream=stream, timeout=timeout)
-        except requests.exceptions.SSLError:
-            import urllib3
+        except Exception as exc:
+            msg = str(exc).upper()
+            if isinstance(exc, requests.exceptions.SSLError) or "SSL" in msg or "CERTIFICATE" in msg:
+                import urllib3
 
-            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-            return requests.get(url, headers=self._headers(), stream=stream, timeout=timeout, verify=False)
+                urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+                return requests.get(url, headers=self._headers(), stream=stream, timeout=timeout, verify=False)
+            raise
 
     def check_for_updates(self, user: str = "sistema") -> Dict[str, Any]:
         repo = (self.config.get_settings().get("updater", {}).get("github_repo") or "").strip()

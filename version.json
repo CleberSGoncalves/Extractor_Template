@@ -1,10 +1,10 @@
 {
   "app_name": "Extractor Template",
   "organization": "IBOPE Repucom",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "release_date": "2026-12-01",
   "repo": "CleberSGoncalves/Extractor_Template",
-  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.0.1/Extractor_Template.exe",
-  "sha256": "3f83a21358c7fcb2c3a96a56a9eeb8beee293d9cc8392c5f9273d8fc889d8093",
-  "release_notes": "v1.0.1: Aba Como Funciona com infograficos visuais (Templates vs YOLO vs JSON + Metodos de Aceleracao), aceleracao configuravel sem perda de precisao (multi-nucleo, cap.grab, cortes de cena, OCR direto, trecho/meta) e progresso visual + fallback SSL corporativo no Auto-Updater."
+  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.0.2/Extractor_Template.exe",
+  "sha256": "5621b2ae6ee2a9d43e14b6327930b0a0cb6864656ad446eb460d9bb0483301cf",
+  "release_notes": "v1.0.2: Botao fixo de versao e atualizacao no topo direito da pagina principal com modal rapido de update, blindagem SSL para proxy corporativo Grupo IBOPE e ajustes visuais da barra superior."
 }

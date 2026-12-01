@@ -70,6 +70,9 @@ def main() -> None:
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
     }
+    import urllib3
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
     rel_resp = requests.post(
         f"https://api.github.com/repos/{repo}/releases",
         headers=headers,
@@ -81,6 +84,7 @@ def main() -> None:
             "prerelease": False,
         },
         timeout=30,
+        verify=False,
     )
     rel_resp.raise_for_status()
     upload_url = rel_resp.json()["upload_url"].split("{", 1)[0]
@@ -92,6 +96,7 @@ def main() -> None:
             headers={**headers, "Content-Type": "application/octet-stream"},
             data=fh,
             timeout=300,
+            verify=False,
         )
         up.raise_for_status()
     print(f"[RELEASE] Publicado com sucesso: {ver_data['download_url']}")

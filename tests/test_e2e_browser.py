@@ -96,9 +96,11 @@ def run_e2e(screenshot_dir: Path | None = None) -> None:
             page.click("#login-submit-btn")
             page.wait_for_selector("#app-shell:not(.hidden)", timeout=10000)
 
-            # Botão servidor e Gemini devem começar bloqueados
+            # Botão servidor e Gemini devem começar bloqueados; botão de versão/update no topo direito deve estar visível!
             assert page.is_disabled("#btn-load-server"), "Botão servidor deveria iniciar bloqueado!"
             assert page.is_disabled("#eng-gemini"), "Gemini deveria iniciar bloqueado!"
+            assert page.is_visible("#topbar-update-pill"), "Botão de atualização/versão no topo direito deve estar visível!"
+            assert "v1." in (page.text_content("#topbar-ver-text") or ""), "Número da versão deve aparecer no topo direito!"
 
             # 2) Aba Cadastro de Marcas: cadastra Havaianas e Itaú
             page.click('.nav-tab[data-tab="brands"]')
