@@ -91,32 +91,51 @@ class LocalBrandDetector:
     def __init__(self, logger: LogManager, brand_refs_dir: Path):
         self.logger = logger
         self.brand_refs_dir = Path(brand_refs_dir)
-        self._ocr = None
+        self._ocr_local = threading.local()
         self._ocr_lock = threading.RLock()
         self._ocr_available: Optional[bool] = None
+        self._logged_init = False
         self._ref_cache: Dict[str, Tuple[np.ndarray, Any, Any]] = {}
 
-    def _get_ocr(self):
-        with self._ocr_lock:
-            if self._ocr is not None:
-                return self._ocr
-            if self._ocr_available is False:
-                return None
-            try:
-                from rapidocr_onnxruntime import RapidOCR
+    def _get_ocr(self, skip_upside_down: bool = True, intra_threads: int = 2):
+        """Retorna instância RapidOCR dedicada à thread atual (segura para execução paralela)."""
+        key = (bool(skip_upside_down), int(max(1, intra_threads)))
+        cached = getattr(self._ocr_local, "ocr_pair", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        if self._ocr_available is False:
+            return None
+        try:
+            from rapidocr_onnxruntime import RapidOCR
 
-                self._ocr = RapidOCR()
+            ocr_inst = RapidOCR(
+                use_cls=not skip_upside_down,
+                intra_op_num_threads=int(max(1, intra_threads)),
+                inter_op_num_threads=1,
+            )
+            self._ocr_local.ocr_pair = (key, ocr_inst)
+            with self._ocr_lock:
                 self._ocr_available = True
-                self.logger.log("Motor Local RapidOCR (ONNX Runtime) inicializado com sucesso.", "INFO", "VISION")
-                return self._ocr
-            except Exception as exc:
+                if not self._logged_init:
+                    self._logged_init = True
+                    mode_txt = "use_cls=False (rápido)" if skip_upside_down else "use_cls=True (180°)"
+                    self.logger.log(
+                        f"Motor Local RapidOCR (ONNX Runtime) inicializado ({mode_txt}, {intra_threads}T/worker).",
+                        "INFO",
+                        "VISION",
+                    )
+            return ocr_inst
+        except Exception as exc:
+            with self._ocr_lock:
                 self._ocr_available = False
-                self.logger.log(
-                    f"RapidOCR indisponível ({exc}). Usando apenas matching visual de referência.",
-                    "WARNING",
-                    "VISION",
-                )
-                return None
+                if not self._logged_init:
+                    self._logged_init = True
+                    self.logger.log(
+                        f"RapidOCR indisponível ({exc}). Usando apenas matching visual de referência.",
+                        "WARNING",
+                        "VISION",
+                    )
+            return None
 
     def _load_reference_features(self, ref_filename: str):
         if ref_filename in self._ref_cache:
@@ -234,6 +253,8 @@ class LocalBrandDetector:
         frame_bgr: np.ndarray,
         brands: List[Dict[str, Any]],
         min_confidence: float = 55.0,
+        skip_upside_down: bool = True,
+        intra_threads: int = 2,
     ) -> List[Dict[str, Any]]:
         """Executa detecção multi-marca no frame (retorna coordenadas no espaço do frame recebido)."""
         if frame_bgr is None or frame_bgr.size == 0 or not brands:
@@ -243,10 +264,10 @@ class LocalBrandDetector:
         raw_detections: List[Dict[str, Any]] = []
 
         # 1) OCR Neural (RapidOCR ONNX) + Fuzzy Matching para todas as marcas selecionadas
-        ocr = self._get_ocr()
+        ocr = self._get_ocr(skip_upside_down=skip_upside_down, intra_threads=intra_threads)
         if ocr is not None:
             try:
-                result, _ = ocr(frame_bgr)
+                result, _ = ocr(frame_bgr, use_det=True, use_cls=not skip_upside_down, use_rec=True)
                 if result:
                     for item in result:
                         poly, text, ocr_score = item[0], str(item[1] or ""), float(item[2] or 0.0)

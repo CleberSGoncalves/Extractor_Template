@@ -301,3 +301,59 @@ def test_real_sample_proxy_video_240x192(client):
         time.sleep(0.25)
     assert snap["state"] == "completed"
     assert snap["progress"]["frames_analyzed"] >= 2
+
+
+def test_acceleration_settings_range_and_stop_goal(client):
+    """Valida toggles configuráveis de aceleração, trecho start/end e parada automática por meta."""
+    tc, tmp_path = client
+    headers = _login(tc)
+
+    # Desativa e reativa toggles de aceleração nas configurações
+    put1 = tc.put(
+        "/api/settings",
+        headers=headers,
+        json={
+            "processing": {
+                "speed_profile": "fast",
+                "enable_parallel_workers": True,
+                "parallel_workers": 2,
+                "enable_fast_sequential_read": True,
+                "enable_scene_cut_boost": True,
+                "skip_upside_down_ocr": True,
+                "stop_after_per_brand": 1,
+            }
+        },
+    )
+    assert put1.status_code == 200
+    proc = put1.json()["settings"]["processing"]
+    assert proc["speed_profile"] == "fast"
+    assert proc["parallel_workers"] == 2
+    assert proc["stop_after_per_brand"] == 1
+    assert proc["skip_upside_down_ocr"] is True
+
+    # Testa varredura no trecho 1.8s -> 4.0s com parada automática após 1 detecção de Itaú
+    b = tc.post("/api/brands", headers=headers, json={"name": "Itaú", "aliases": ["Itau"]}).json()["brand"]
+    vid_path = _create_synthetic_sports_video(tmp_path / "meta_teste.mp4")
+
+    r = tc.post(
+        "/api/scan/start",
+        headers=headers,
+        json={
+            "video_path": str(vid_path),
+            "brand_ids": [b["id"]],
+            "engine_mode": "local",
+            "speed_profile": "detailed",
+            "start_sec": 1.8,
+            "end_sec": 4.0,
+        },
+    )
+    assert r.status_code == 200
+    for _ in range(80):
+        snap = tc.get("/api/scan/state", headers=headers).json()
+        if snap["state"] in ("completed", "error"):
+            break
+        time.sleep(0.2)
+    assert snap["state"] == "completed"
+    assert len(snap["detections"]) == 1
+    assert snap["detections"][0]["brand_name"] == "Itaú"
+    assert snap["detections"][0]["timestamp_sec"] >= 1.8

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import shutil
 import threading
 import time
@@ -28,6 +29,12 @@ from app.vision.video_pipeline import (
     hamming_distance,
     probe_video_metadata,
 )
+
+SPEED_PROFILES: Dict[str, float] = {
+    "fast": 0.33,
+    "balanced": 0.5,
+    "detailed": 1.0,
+}
 
 
 def _hex_to_bgr(hex_color: str) -> Tuple[int, int, int]:
@@ -240,6 +247,9 @@ class HybridScanEngine:
         sample_fps_override: Optional[float] = None,
         min_conf_override: Optional[float] = None,
         max_duration_sec: Optional[float] = None,
+        speed_profile: Optional[str] = None,
+        start_sec: Optional[float] = None,
+        end_sec: Optional[float] = None,
     ) -> Dict[str, Any]:
         with self._lock:
             if self._state in ("running", "paused"):
@@ -292,7 +302,18 @@ class HybridScanEngine:
 
             self._thread = threading.Thread(
                 target=self._run_worker,
-                args=(video_meta, brands, engine_mode, user, sample_fps_override, min_conf_override, max_duration_sec),
+                args=(
+                    video_meta,
+                    brands,
+                    engine_mode,
+                    user,
+                    sample_fps_override,
+                    min_conf_override,
+                    max_duration_sec,
+                    speed_profile,
+                    start_sec,
+                    end_sec,
+                ),
                 daemon=True,
             )
             self._thread.start()
@@ -338,6 +359,22 @@ class HybridScanEngine:
         except Exception:
             pass
 
+    def _resolve_worker_plan(self, proc: Dict[str, Any]) -> Tuple[int, int]:
+        """Calcula (num_workers, intra_threads_per_worker) evitando contenção de CPU."""
+        if not proc.get("enable_parallel_workers", True):
+            hw = self.config.get_hardware_info()
+            return 1, max(1, min(4, int(hw.get("cpu_cores_physical", 2))))
+        hw = self.config.get_hardware_info()
+        phys = max(1, int(hw.get("cpu_cores_physical", 2)))
+        logi = max(2, int(hw.get("cpu_cores_logical", 4)))
+        cfg_w = int(proc.get("parallel_workers", 0) or 0)
+        if cfg_w > 0:
+            workers = max(1, min(8, cfg_w))
+        else:
+            workers = max(2, min(4, phys))
+        intra = max(1, logi // workers)
+        return workers, intra
+
     def _run_worker(
         self,
         video_meta: Dict[str, Any],
@@ -347,13 +384,23 @@ class HybridScanEngine:
         sample_fps_override: Optional[float],
         min_conf_override: Optional[float],
         max_duration_sec: Optional[float],
+        speed_profile: Optional[str] = None,
+        start_sec: Optional[float] = None,
+        end_sec: Optional[float] = None,
     ) -> None:
         settings = self.config.get_settings()
         proc = settings.get("processing", {})
         gem = settings.get("gemini", {})
 
-        sample_fps = float(sample_fps_override if sample_fps_override is not None else proc.get("sample_fps", 1.0))
+        profile_key = (speed_profile or proc.get("speed_profile") or "balanced").lower()
+        if sample_fps_override is not None:
+            sample_fps = float(sample_fps_override)
+        elif profile_key in SPEED_PROFILES:
+            sample_fps = SPEED_PROFILES[profile_key]
+        else:
+            sample_fps = float(proc.get("sample_fps", 0.5))
         sample_fps = max(0.1, min(5.0, sample_fps))
+
         min_conf = float(min_conf_override if min_conf_override is not None else proc.get("min_confidence", 55))
         dedup_interval = float(proc.get("dedup_interval_sec", 1.5))
         dedup_hash_thr = int(proc.get("dedup_hash_threshold", 8))
@@ -361,15 +408,44 @@ class HybridScanEngine:
         blur_thr = float(proc.get("blur_threshold", 22.0))
         enable_upscale = bool(proc.get("enable_auto_upscale", True))
         upscale_min_h = int(proc.get("upscale_min_height", 480))
+        fast_seq_read = bool(proc.get("enable_fast_sequential_read", True))
+        scene_cut_boost = bool(proc.get("enable_scene_cut_boost", True))
+        skip_upside_down = bool(proc.get("skip_upside_down_ocr", True))
+        stop_after_per_brand = max(0, int(proc.get("stop_after_per_brand", 0) or 0))
+        num_workers, intra_threads = self._resolve_worker_plan(proc)
 
         gem_batch_size = max(1, int(gem.get("batch_size", 4)))
         gem_max_frames = max(1, int(gem.get("max_frames_per_run", 180)))
         hybrid_low = float(gem.get("hybrid_low_conf", 40))
         hybrid_high = float(gem.get("hybrid_high_conf", 78))
 
+        vid_fps = float(video_meta["fps"] or 25.0)
+        total_frames = int(video_meta["total_frames"] or 0)
+        total_dur = float(video_meta["duration_sec"] or 0.0)
+
+        win_start = max(0.0, float(start_sec or 0.0))
+        win_end = total_dur
+        if end_sec is not None and end_sec > win_start:
+            win_end = min(win_end, float(end_sec))
+        if max_duration_sec and max_duration_sec > 0:
+            win_end = min(win_end, win_start + float(max_duration_sec))
+
+        start_frame_idx = int(win_start * vid_fps)
+        max_frame_idx = int(win_end * vid_fps) if win_end > 0 else total_frames
+        max_frame_idx = min(max_frame_idx, total_frames) if total_frames > 0 else max_frame_idx
+        span_frames = max(1, max_frame_idx - start_frame_idx)
+
+        step_frames = max(1, int(round(vid_fps / sample_fps)))
+        # Se scene_cut_boost ativo e passo > ~1s, checa cortes de câmera a cada ~1s com custo mínimo
+        probe_step = max(1, int(round(vid_fps))) if (scene_cut_boost and step_frames > int(vid_fps * 1.3)) else step_frames
+        est_samples = max(1, int(span_frames / step_frames))
+
         brand_names_str = ", ".join(b["name"] for b in brands)
+        range_txt = f" | Trecho: {format_timestamp(win_start)}-{format_timestamp(win_end)}" if (win_start > 0 or win_end < total_dur - 1) else ""
         self.logger.log(
-            f"Varredura iniciada: '{video_meta['name']}' | Marcas: [{brand_names_str}] | Motor: {engine_mode.upper()} | {sample_fps} fps.",
+            f"Varredura iniciada: '{video_meta['name']}' | Marcas: [{brand_names_str}] | Motor: {engine_mode.upper()} | "
+            f"{sample_fps:.2f} fps | {num_workers} worker(s) | SeqGrab={'ON' if fast_seq_read else 'OFF'} | "
+            f"CortesCena={'ON' if scene_cut_boost else 'OFF'}{range_txt}.",
             "INFO",
             "SCAN",
             user=user,
@@ -380,16 +456,10 @@ class HybridScanEngine:
             self._finish_with_error("Não foi possível abrir o vídeo para leitura.", user)
             return
 
-        start_wall = time.time()
-        vid_fps = float(video_meta["fps"] or 25.0)
-        total_frames = int(video_meta["total_frames"] or 0)
-        effective_duration = float(video_meta["duration_sec"] or 0.0)
-        if max_duration_sec and max_duration_sec > 0:
-            effective_duration = min(effective_duration, float(max_duration_sec))
-        max_frame_idx = int(effective_duration * vid_fps) if effective_duration > 0 else total_frames
-        step_frames = max(1, int(round(vid_fps / sample_fps)))
-        est_samples = max(1, int(max_frame_idx / step_frames))
+        if start_frame_idx > 0:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame_idx)
 
+        start_wall = time.time()
         with self._lock:
             self._progress["total_estimated_samples"] = est_samples
 
@@ -400,90 +470,143 @@ class HybridScanEngine:
         gemini_frames_sent = 0
         analyzed_count = 0
         last_preview_emit = 0.0
+        target_reached = False
+        cur_pos = start_frame_idx
+        next_regular_idx = start_frame_idx
+
+        def _read_frame_at(target_idx: int) -> Tuple[bool, Optional[np.ndarray]]:
+            nonlocal cur_pos
+            if fast_seq_read and target_idx >= cur_pos and (target_idx - cur_pos) <= int(vid_fps * 8):
+                # Avança rapidamente com cap.grab() sem re-decodificar keyframes H.264
+                while cur_pos < target_idx:
+                    if not cap.grab():
+                        return False, None
+                    cur_pos += 1
+                if not cap.grab():
+                    return False, None
+                ok_r, fr = cap.retrieve()
+                cur_pos += 1
+                return ok_r, fr
+            cap.set(cv2.CAP_PROP_POS_FRAMES, target_idx)
+            ok_r, fr = cap.read()
+            cur_pos = target_idx + 1
+            return ok_r, fr
+
+        def _infer_one(item: Tuple[int, float, np.ndarray, float, float]):
+            f_idx, ts_s, f_bgr, sharp, s_delta = item
+            work_f, up_sc = enhance_frame_for_detection(
+                f_bgr, enable_auto_upscale=enable_upscale, upscale_min_height=upscale_min_h
+            )
+            if engine_mode == "local":
+                raw_d = self.local_detector.detect_frame(
+                    work_f, brands, min_confidence=min_conf, skip_upside_down=skip_upside_down, intra_threads=intra_threads
+                )
+                return f_idx, ts_s, f_bgr, sharp, s_delta, work_f, up_sc, self._rescale_boxes(raw_d, up_sc, f_bgr.shape[1], f_bgr.shape[0]), False
+            if engine_mode == "hybrid":
+                raw_d = self.local_detector.detect_frame(
+                    work_f, brands, min_confidence=hybrid_low, skip_upside_down=skip_upside_down, intra_threads=intra_threads
+                )
+                scaled = self._rescale_boxes(raw_d, up_sc, f_bgr.shape[1], f_bgr.shape[0])
+                conf_d = [d for d in scaled if d["confidence"] >= max(min_conf, hybrid_high)]
+                unc_d = [d for d in scaled if d["confidence"] < max(min_conf, hybrid_high)]
+                needs_ai = bool(unc_d) or (s_delta >= 0.45)
+                return f_idx, ts_s, f_bgr, sharp, s_delta, work_f, up_sc, conf_d, needs_ai
+            # gemini puro
+            return f_idx, ts_s, f_bgr, sharp, s_delta, work_f, up_sc, [], True
+
+        executor = ThreadPoolExecutor(max_workers=num_workers) if (num_workers > 1 and engine_mode != "gemini") else None
+        pending_batch: List[Tuple[int, float, np.ndarray, float, float]] = []
+        batch_chunk = max(1, num_workers * 2) if executor else 1
+
+        def _process_batch(items_batch: List[Tuple[int, float, np.ndarray, float, float]]) -> None:
+            nonlocal gemini_frames_sent, last_preview_emit, target_reached
+            if not items_batch or self._stop_event.is_set():
+                return
+            results = list(executor.map(_infer_one, items_batch)) if executor else [_infer_one(it) for it in items_batch]
+            for f_idx, ts_s, f_bgr, sharp, _s_delta, work_f, up_sc, frame_dets, needs_ai in results:
+                if self._stop_event.is_set():
+                    break
+                if frame_dets:
+                    self._register_detections(
+                        f_bgr, f_idx, ts_s, sharp, frame_dets, last_brand_ts, dedup_interval
+                    )
+                if needs_ai and engine_mode in ("hybrid", "gemini") and gemini_frames_sent < gem_max_frames:
+                    gemini_queue.append((f_idx, ts_s, work_f, up_sc))
+                if len(gemini_queue) >= gem_batch_size and gemini_frames_sent < gem_max_frames:
+                    gemini_frames_sent += self._flush_gemini_batch(
+                        gemini_queue, brands, min_conf, last_brand_ts, dedup_interval, user
+                    )
+                    gemini_queue.clear()
+
+                pct_local = min(99.0, ((f_idx - start_frame_idx) / float(span_frames)) * 100.0)
+                now_wall = time.time()
+                if now_wall - last_preview_emit >= 0.35 or frame_dets:
+                    self._emit_progress_if_due(
+                        f_bgr, frame_dets, pct_local, ts_s, analyzed_count, est_samples, start_wall, last_preview_emit, force=True
+                    )
+                    last_preview_emit = now_wall
+
+                if stop_after_per_brand > 0:
+                    with self._lock:
+                        counts = self._progress.get("brand_counts") or {}
+                        if all(counts.get(b["name"], 0) >= stop_after_per_brand for b in brands):
+                            target_reached = True
+                            break
 
         try:
-            frame_idx = 0
-            while frame_idx < max_frame_idx and not self._stop_event.is_set():
-                # Suporte a pausa
+            probe_idx = start_frame_idx
+            while probe_idx < max_frame_idx and not self._stop_event.is_set() and not target_reached:
                 while self._pause_event.is_set() and not self._stop_event.is_set():
                     time.sleep(0.15)
                 if self._stop_event.is_set():
                     break
 
-                cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
-                ok, frame_bgr = cap.read()
+                ok, frame_bgr = _read_frame_at(probe_idx)
                 if not ok or frame_bgr is None:
                     break
 
-                ts_sec = frame_idx / vid_fps
+                is_regular = probe_idx >= next_regular_idx
+                scene_delta, prev_hist = compute_scene_delta(prev_hist, frame_bgr)
+                is_scene_cut = scene_cut_boost and (scene_delta >= 0.40)
+
+                if not is_regular and not is_scene_cut:
+                    probe_idx += probe_step
+                    continue
+
+                if is_regular:
+                    next_regular_idx = probe_idx + step_frames
+
+                ts_sec = probe_idx / vid_fps
                 analyzed_count += 1
-                pct = min(99.0, (frame_idx / float(max(1, max_frame_idx))) * 100.0)
 
                 # Deduplicação por cena/dHash (evita reprocessar frames congelados)
                 cur_hash = compute_dhash(frame_bgr)
-                scene_delta, prev_hist = compute_scene_delta(prev_hist, frame_bgr)
                 if prev_dhash is not None and scene_delta < 0.22 and hamming_distance(cur_hash, prev_dhash) <= dedup_hash_thr:
-                    frame_idx += step_frames
+                    probe_idx += probe_step
+                    pct = min(99.0, ((probe_idx - start_frame_idx) / float(span_frames)) * 100.0)
                     self._emit_progress_if_due(
                         frame_bgr, [], pct, ts_sec, analyzed_count, est_samples, start_wall, last_preview_emit, force=False
                     )
                     continue
                 prev_dhash = cur_hash
 
-                # Mede nitidez e pula frames extremamente borrados (exceto se vídeo for muito baixo res)
+                # Mede nitidez e pula frames extremamente borrados (exceto vídeo proxy 240p)
                 sharpness = compute_sharpness(frame_bgr)
                 if enable_blur and not video_meta.get("is_low_res_proxy") and sharpness < blur_thr:
-                    frame_idx += step_frames
+                    probe_idx += probe_step
                     continue
 
-                # Auto-upscaling para vídeos proxy (ex: 240x192)
-                work_frame, up_scale = enhance_frame_for_detection(
-                    frame_bgr, enable_auto_upscale=enable_upscale, upscale_min_height=upscale_min_h
-                )
+                pending_batch.append((probe_idx, ts_sec, frame_bgr, sharpness, scene_delta))
+                if len(pending_batch) >= batch_chunk:
+                    _process_batch(pending_batch)
+                    pending_batch.clear()
 
-                frame_detections: List[Dict[str, Any]] = []
+                probe_idx += probe_step
 
-                if engine_mode == "local":
-                    dets = self.local_detector.detect_frame(work_frame, brands, min_confidence=min_conf)
-                    frame_detections = self._rescale_boxes(dets, up_scale, frame_bgr.shape[1], frame_bgr.shape[0])
-                elif engine_mode == "hybrid":
-                    # Local roda com threshold mais baixo para capturar candidatos incertos
-                    dets_raw = self.local_detector.detect_frame(work_frame, brands, min_confidence=hybrid_low)
-                    dets_scaled = self._rescale_boxes(dets_raw, up_scale, frame_bgr.shape[1], frame_bgr.shape[0])
-                    confident = [d for d in dets_scaled if d["confidence"] >= max(min_conf, hybrid_high)]
-                    uncertain = [d for d in dets_scaled if d["confidence"] < max(min_conf, hybrid_high)]
-                    frame_detections = confident
-                    # Envia ao Gemini frames com detecção incerta OU cortes fortes de cena (para pegar logos sem texto)
-                    if gemini_frames_sent < gem_max_frames and (uncertain or scene_delta >= 0.45):
-                        gemini_queue.append((frame_idx, ts_sec, work_frame.copy(), up_scale))
-                elif engine_mode == "gemini":
-                    if gemini_frames_sent < gem_max_frames:
-                        gemini_queue.append((frame_idx, ts_sec, work_frame.copy(), up_scale))
+            if pending_batch and not self._stop_event.is_set() and not target_reached:
+                _process_batch(pending_batch)
+                pending_batch.clear()
 
-                # Persiste detecções locais imediatas
-                if frame_detections:
-                    self._register_detections(
-                        frame_bgr, frame_idx, ts_sec, sharpness, frame_detections, last_brand_ts, dedup_interval
-                    )
-
-                # Despacha lote para o Gemini quando completar batch_size
-                if len(gemini_queue) >= gem_batch_size and gemini_frames_sent < gem_max_frames:
-                    sent = self._flush_gemini_batch(
-                        gemini_queue, brands, min_conf, last_brand_ts, dedup_interval, user
-                    )
-                    gemini_frames_sent += sent
-                    gemini_queue.clear()
-
-                now_wall = time.time()
-                if now_wall - last_preview_emit >= 0.35 or frame_detections:
-                    self._emit_progress_if_due(
-                        frame_bgr, frame_detections, pct, ts_sec, analyzed_count, est_samples, start_wall, last_preview_emit, force=True
-                    )
-                    last_preview_emit = now_wall
-
-                frame_idx += step_frames
-
-            # Despacha restante da fila Gemini
             if gemini_queue and not self._stop_event.is_set():
                 gemini_frames_sent += self._flush_gemini_batch(
                     gemini_queue, brands, min_conf, last_brand_ts, dedup_interval, user
@@ -491,15 +614,19 @@ class HybridScanEngine:
                 gemini_queue.clear()
 
             cap.release()
+            if executor:
+                executor.shutdown(wait=False)
 
+            elapsed_total = round(time.time() - start_wall, 1)
             with self._lock:
                 final_state = "cancelled" if self._stop_event.is_set() else "completed"
                 self._state = final_state
                 self._progress["percent"] = 100.0 if final_state == "completed" else self._progress["percent"]
                 self._progress["eta_sec"] = 0
                 det_total = len(self._detections)
+                meta_txt = f" (meta de {stop_after_per_brand}/marca atingida!)" if target_reached else ""
                 self._progress["message"] = (
-                    f"Varredura concluída! {det_total} aparição(ões) localizada(s) em {analyzed_count} frames analisados."
+                    f"Varredura concluída em {elapsed_total}s! {det_total} aparição(ões) em {analyzed_count} frames{meta_txt}."
                     if final_state == "completed"
                     else f"Varredura cancelada pelo usuário ({det_total} aparições mantidas)."
                 )
@@ -533,6 +660,8 @@ class HybridScanEngine:
                 cap.release()
             except Exception:
                 pass
+            if executor:
+                executor.shutdown(wait=False)
             self._finish_with_error(f"Erro durante processamento do vídeo: {exc}", user)
 
     def _flush_gemini_batch(

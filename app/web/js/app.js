@@ -710,11 +710,26 @@
     await executeStartScan("local");
   }
 
+  function parseTimeInput(raw) {
+    const t = String(raw || "").trim();
+    if (!t) return null;
+    if (/^\d+(\.\d+)?$/.test(t)) return parseFloat(t);
+    const parts = t.split(":").map((x) => parseFloat(x));
+    if (parts.some((n) => Number.isNaN(n))) return null;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return null;
+  }
+
   async function executeStartScan(engineMode) {
     STATE.detections = [];
     renderDetectionsList();
     renderTimelineMarkers();
     setViewMode("live");
+
+    const speedProfile = $("scan-speed-profile").value || "balanced";
+    const startSec = parseTimeInput($("scan-start-time").value);
+    const endSec = parseTimeInput($("scan-end-time").value);
 
     try {
       const res = await api("/api/scan/start", {
@@ -724,6 +739,9 @@
           source_type: STATE.loadedSourceType,
           brand_ids: Array.from(STATE.selectedBrandIds),
           engine_mode: engineMode,
+          speed_profile: speedProfile,
+          start_sec: startSec,
+          end_sec: endSec,
         },
       });
       updateScanStateUI(res.scan.state, res.scan.progress);
@@ -1343,11 +1361,20 @@
         showAlert("gemini-test-result", `✅ Chave Gemini validada (${s.gemini?.api_key_validated_at || "OK"}). Modo IA habilitado na Tela Principal.`, "success");
       }
 
-      // Processamento
-      $("cfg-sample-fps").value = s.processing?.sample_fps ?? 1.0;
+      // Processamento & Aceleração
+      const spProf = s.processing?.speed_profile || "balanced";
+      $("cfg-speed-profile").value = spProf;
+      $("scan-speed-profile").value = spProf;
+      $("cfg-sample-fps").value = s.processing?.sample_fps ?? 0.5;
       $("cfg-min-conf").value = s.processing?.min_confidence ?? 55;
       $("cfg-padding-pct").value = s.processing?.crop_padding_pct ?? 14;
       $("cfg-dedup-sec").value = s.processing?.dedup_interval_sec ?? 1.5;
+      $("cfg-parallel-workers").value = s.processing?.parallel_workers ?? 0;
+      $("cfg-stop-per-brand").value = s.processing?.stop_after_per_brand ?? 0;
+      $("cfg-parallel-enable").checked = s.processing?.enable_parallel_workers !== false;
+      $("cfg-fast-seq-read").checked = s.processing?.enable_fast_sequential_read !== false;
+      $("cfg-scene-cut-boost").checked = s.processing?.enable_scene_cut_boost !== false;
+      $("cfg-skip-upside-down").checked = s.processing?.skip_upside_down_ocr !== false;
       $("cfg-templates-dir").value = s.processing?.templates_dir || "templates";
       $("cfg-image-format").value = s.processing?.image_format || "png";
       $("cfg-auto-upscale").checked = s.processing?.enable_auto_upscale !== false;
@@ -1429,10 +1456,17 @@
     try {
       const payload = {
         processing: {
-          sample_fps: parseFloat($("cfg-sample-fps").value) || 1.0,
+          speed_profile: $("cfg-speed-profile").value || "balanced",
+          sample_fps: parseFloat($("cfg-sample-fps").value) || 0.5,
           min_confidence: parseInt($("cfg-min-conf").value, 10) || 55,
           crop_padding_pct: parseInt($("cfg-padding-pct").value, 10) || 14,
           dedup_interval_sec: parseFloat($("cfg-dedup-sec").value) || 1.5,
+          parallel_workers: parseInt($("cfg-parallel-workers").value, 10) || 0,
+          stop_after_per_brand: parseInt($("cfg-stop-per-brand").value, 10) || 0,
+          enable_parallel_workers: $("cfg-parallel-enable").checked,
+          enable_fast_sequential_read: $("cfg-fast-seq-read").checked,
+          enable_scene_cut_boost: $("cfg-scene-cut-boost").checked,
+          skip_upside_down_ocr: $("cfg-skip-upside-down").checked,
           templates_dir: $("cfg-templates-dir").value.trim() || "templates",
           image_format: $("cfg-image-format").value,
           enable_auto_upscale: $("cfg-auto-upscale").checked,
@@ -1460,6 +1494,7 @@
       STATE.geminiReady = !!res.gemini_ready;
       STATE.serverVerified = !!res.server_verified;
       $("chk-export-yolo").checked = !!payload.processing.export_yolo_by_default;
+      $("scan-speed-profile").value = payload.processing.speed_profile;
       syncCapabilitiesUI();
       toast("Configurações salvas com sucesso!", "success");
     } catch (err) {

@@ -282,6 +282,41 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
 .action-buttons { display: flex; gap: 8px; }
 .action-buttons .btn { flex: 1; }
 
+.speed-range-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.speed-range-bar select { flex: 1.25; }
+.range-inputs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+}
+.range-inputs input {
+  padding: 5px 7px;
+  font-size: 11.5px;
+  text-align: center;
+  font-family: var(--font-mono);
+}
+.range-inputs span { color: var(--text-muted); font-size: 11px; }
+
+.accel-toggles-box {
+  background: rgba(6, 182, 212, 0.07);
+  border: 1px solid rgba(6, 182, 212, 0.25);
+  border-radius: 9px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.accel-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #67e8f9;
+}
+
 .process-grid {
   display: grid;
   grid-template-columns: 1.55fr 1fr;
@@ -907,4 +942,55 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
 
 @media (max-width: 1200px) {
   .output-explain-grid { grid-template-columns: 1fr; }
+  .speed-cards-grid { grid-template-columns: 1fr; }
+}
+
+/* Infográfico de Métodos de Aceleração */
+.speed-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+}
+.speed-method-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sm-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sm-ico { font-size: 20px; }
+.sm-gain {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+}
+.speed-method-card h4 { font-size: 13px; font-weight: 700; }
+.speed-method-card p { font-size: 11.5px; color: #cbd5e1; flex: 1; }
+.speed-method-card code {
+  background: rgba(7, 11, 20, 0.85);
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: #67e8f9;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.sm-cfg {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 10.5px;
+  color: #67e8f9;
+  font-weight: 600;
 }

@@ -31,7 +31,8 @@ DEFAULT_LDAP_CONFIG: Dict[str, Any] = {
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "processing": {
-        "sample_fps": 1.0,
+        "speed_profile": "balanced",  # fast (0.33fps) | balanced (0.5fps) | detailed (1.0fps) | custom
+        "sample_fps": 0.5,
         "min_confidence": 55,
         "crop_padding_pct": 14,
         "min_crop_size": 24,
@@ -41,6 +42,12 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "blur_threshold": 22.0,
         "enable_auto_upscale": True,
         "upscale_min_height": 480,
+        "enable_parallel_workers": True,
+        "parallel_workers": 0,  # 0 = auto
+        "enable_fast_sequential_read": True,
+        "enable_scene_cut_boost": True,
+        "skip_upside_down_ocr": True,
+        "stop_after_per_brand": 0,  # 0 = desativado (varre vídeo inteiro)
         "export_yolo_by_default": False,
         "save_full_frame_with_template": True,
         "templates_dir": "templates",

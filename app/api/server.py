@@ -86,6 +86,9 @@ class ScanStartRequest(BaseModel):
     sample_fps: Optional[float] = None
     min_confidence: Optional[float] = None
     max_duration_sec: Optional[float] = None
+    speed_profile: Optional[str] = None
+    start_sec: Optional[float] = None
+    end_sec: Optional[float] = None
 
 
 class DetectionUpdateRequest(BaseModel):
@@ -650,6 +653,9 @@ def create_app(base_dir: Optional[Path] = None) -> FastAPI:
                 sample_fps_override=req.sample_fps,
                 min_conf_override=req.min_confidence,
                 max_duration_sec=req.max_duration_sec,
+                speed_profile=req.speed_profile,
+                start_sec=req.start_sec,
+                end_sec=req.end_sec,
             )
             return {"ok": True, "scan": snap}
         except Exception as exc:
