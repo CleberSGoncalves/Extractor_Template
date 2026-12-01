@@ -132,7 +132,19 @@ def run_desktop(headless: bool = False, port: int = 0) -> None:
             return str(result[0])
         return None
 
+    def pick_multi_local_videos():
+        result = window.create_file_dialog(
+            webview.FileDialog.OPEN,
+            allow_multiple=True,
+            file_types=(
+                "Vídeos (*.mp4;*.mkv;*.avi;*.mov;*.ts;*.m4v;*.wmv;*.webm)",
+                "Todos os arquivos (*.*)",
+            ),
+        )
+        return [str(p) for p in (result or [])]
+
     ctx.native_file_picker = pick_local_video
+    ctx.native_multi_file_picker = pick_multi_local_videos
 
     try:
         webview.start(gui="edgechromium", debug=False)

@@ -48,6 +48,8 @@ def build() -> Path:
         "pythonnet",
         "--collect-all",
         "clr_loader",
+        "--collect-all",
+        "reportlab",
         "--hidden-import",
         "uvicorn.logging",
         "--hidden-import",

@@ -434,3 +434,61 @@ def test_auto_updater_version_check_and_sha256_integrity(tmp_path: Path, monkeyp
         assert swapped[0].read_bytes() == fake_exe
     finally:
         srv.shutdown()
+
+
+def test_v110_pdf_report_batch_queue_and_dashboard_history(client):
+    """Valida Fila em Lote (2 vídeos), geração automática de templates, Dashboard de Histórico e Relatório PDF."""
+    tc, tmp_path = client
+    headers = _login(tc)
+
+    b1 = tc.post("/api/brands", headers=headers, json={"name": "Havaianas"}).json()["brand"]
+    b2 = tc.post("/api/brands", headers=headers, json={"name": "Itaú", "aliases": ["Itau"]}).json()["brand"]
+
+    v1 = _create_synthetic_sports_video(tmp_path / "lote_jogo_1.mp4")
+    v2 = _create_synthetic_sports_video(tmp_path / "lote_jogo_2.mp4")
+
+    # 1) Adiciona 2 vídeos na Fila em Lote
+    add = tc.post("/api/queue/add", headers=headers, json={"paths": [str(v1), str(v2)], "source_type": "local"})
+    assert add.status_code == 200
+    assert add.json()["queue"]["total"] == 2
+
+    # 2) Inicia processamento automático da fila com geração automática de templates
+    st = tc.post(
+        "/api/queue/start",
+        headers=headers,
+        json={
+            "brand_ids": [b1["id"], b2["id"]],
+            "engine_mode": "local",
+            "speed_profile": "detailed",
+            "auto_generate_templates": True,
+            "export_yolo": True,
+        },
+    )
+    assert st.status_code == 200
+
+    q = {}
+    for _ in range(180):
+        q = tc.get("/api/queue", headers=headers).json()
+        if not q["running"] and q["pending"] == 0:
+            break
+        time.sleep(0.25)
+
+    assert q["completed"] == 2, q
+    assert all(it["detections_count"] >= 2 and it["templates_generated"] >= 2 for it in q["items"])
+
+    # 3) Valida Relatório Executivo PDF da última análise
+    pdf = tc.post("/api/scan/report-pdf", headers=headers)
+    assert pdf.status_code == 200, pdf.text
+    assert pdf.headers["content-type"].startswith("application/pdf")
+    assert pdf.content.startswith(b"%PDF-")
+    assert len(pdf.content) > 3000
+
+    # 4) Valida Dashboard Histórico & Gasto IA
+    dash = tc.get("/api/dashboard/summary", headers=headers)
+    assert dash.status_code == 200
+    d = dash.json()
+    assert d["total_jobs"] >= 2
+    assert d["total_detections"] >= 4
+    assert d["templates_on_disk"] >= 4
+    assert len(d["recent_jobs"]) >= 2
+    assert len(d["top_brands"]) >= 2

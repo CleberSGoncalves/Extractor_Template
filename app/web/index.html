@@ -110,7 +110,7 @@
 
       <div class="topbar-right">
         <button id="topbar-update-pill" class="update-pill" title="Versão instalada — Clique para verificar ou aplicar atualizações">
-          <span id="topbar-ver-text">v1.0.4</span>
+          <span id="topbar-ver-text">v1.1.0</span>
           <span id="topbar-upd-action">🔄</span>
         </button>
         <div id="topbar-hw-badge" class="hw-pill" title="Aceleração local desta estação">CPU</div>
@@ -136,11 +136,14 @@
             <label class="deck-label">1. Origem do Vídeo</label>
             <div class="btn-row">
               <button id="btn-load-local" class="btn btn-secondary">
-                💻 Carregar da Máquina
+                💻 Máquina
               </button>
               <input id="fallback-video-file" type="file" accept="video/*" class="hidden" />
               <button id="btn-load-server" class="btn btn-secondary" disabled title="Configure e teste a permissão do servidor na aba Configurações">
-                🌐 Carregar do Servidor
+                🌐 Servidor
+              </button>
+              <button id="btn-open-queue" class="btn btn-ghost" title="Processar vários vídeos em lote automaticamente">
+                📋 Fila (<span id="queue-count-badge">0</span>)
               </button>
             </div>
             <div id="loaded-video-pill" class="video-meta-strip">
@@ -203,16 +206,19 @@
 
         <!-- Workspace Principal: Player à Esquerda + Detecções em Tempo Real à Direita -->
         <div class="process-grid">
-          <!-- Player + Varredura Ao Vivo -->
+          <!-- Player + Varredura Ao Vivo (Modo VAR Broadcast) -->
           <div class="player-column card">
             <div class="panel-header">
               <div class="panel-title-row">
                 <h3>Player &amp; Varredura em Tempo Real</h3>
                 <span id="scan-state-badge" class="status-badge idle">Aguardando</span>
               </div>
-              <div class="view-mode-switch">
-                <button id="mode-player-btn" class="mini-pill active">Player</button>
-                <button id="mode-live-btn" class="mini-pill">Varredura Ao Vivo</button>
+              <div class="btn-row">
+                <button id="btn-toggle-sound" class="mini-pill sound-btn" title="Alerta sonoro sutil ao detectar marca e finalizar">🔊 Som</button>
+                <div class="view-mode-switch">
+                  <button id="mode-player-btn" class="mini-pill active">Player</button>
+                  <button id="mode-live-btn" class="mini-pill">Varredura Ao Vivo</button>
+                </div>
               </div>
             </div>
 
@@ -220,22 +226,35 @@
               <div id="video-empty-state" class="video-empty-state">
                 <div class="empty-ico">🎥</div>
                 <h4>Carregue um vídeo para começar</h4>
-                <p>Use o botão <strong>Carregar da Máquina</strong> ou <strong>Carregar do Servidor</strong> para assistir e varrer marcas em tempo real.</p>
+                <p>Use o botão <strong>Máquina</strong>, <strong>Servidor</strong> ou <strong>Fila</strong> para assistir e varrer marcas em tempo real.</p>
               </div>
 
               <video id="main-video" class="main-video hidden" preload="metadata"></video>
               <canvas id="video-overlay-canvas" class="video-overlay-canvas hidden"></canvas>
               <img id="live-scan-preview" class="live-scan-preview hidden" alt="Varredura ao vivo" />
 
+              <!-- HUD Estilo VAR / Visão Computacional -->
+              <div id="var-scanner-overlay" class="var-scanner-overlay hidden" aria-hidden="true">
+                <div class="var-corner tl"></div>
+                <div class="var-corner tr"></div>
+                <div class="var-corner bl"></div>
+                <div class="var-corner br"></div>
+                <div class="laser-scan-beam"></div>
+              </div>
+
               <div id="live-scan-hud" class="live-scan-hud hidden">
                 <span class="rec-dot"></span>
                 <span id="live-hud-text">VARRENDO...</span>
               </div>
+
+              <!-- Banner animado Target Lock ao detectar marca -->
+              <div id="target-lock-banner" class="target-lock-banner hidden"></div>
             </div>
 
-            <!-- Timeline Inteligente com Marcadores por Marca -->
+            <!-- Timeline Inteligente com Mapa de Calor + Marcadores por Marca -->
             <div class="timeline-section">
               <div class="timeline-track-wrap">
+                <div id="timeline-heatmap" class="timeline-heatmap"></div>
                 <div id="timeline-markers" class="timeline-markers"></div>
                 <input id="video-seek-bar" type="range" min="0" max="100" step="0.1" value="0" class="seek-slider" disabled />
               </div>
@@ -258,7 +277,13 @@
               </div>
             </div>
 
-            <!-- Barra de Progresso do Processamento -->
+            <!-- Esteira Ao Vivo de Recortes (Live Strip) -->
+            <div id="live-strip-wrap" class="live-strip-wrap hidden">
+              <span class="strip-label">🎯 Capturas ao vivo</span>
+              <div id="live-strip-track" class="live-strip-track"></div>
+            </div>
+
+            <!-- Barra de Progresso + Telemetria Ao Vivo -->
             <div class="scan-progress-box">
               <div class="progress-meta">
                 <span id="scan-progress-msg">Pronto para processar</span>
@@ -266,6 +291,12 @@
               </div>
               <div class="progress-bar-track">
                 <div id="scan-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
+              </div>
+              <div class="telemetry-strip">
+                <span class="tele-item">⚡ Vel.: <strong id="tele-fps">0.0</strong> f/s</span>
+                <span class="tele-item">🎞️ Analisados: <strong id="tele-analyzed">0</strong></span>
+                <span class="tele-item">🎬 Cortes cena: <strong id="tele-cuts">0</strong></span>
+                <span class="tele-item">⏩ Pulados: <strong id="tele-skipped">0</strong></span>
               </div>
               <div id="scan-brand-counters" class="brand-counters-row"></div>
             </div>
@@ -299,15 +330,20 @@
               </div>
             </div>
 
-            <!-- Rodapé de Geração de Templates -->
+            <!-- Rodapé de Geração de Templates & Relatório PDF -->
             <div class="generate-footer">
               <label class="checkbox-inline" title="Salva também o frame original e labels .txt no padrão YOLO para treinamento">
                 <input id="chk-export-yolo" type="checkbox" />
                 <span>Incluir anotações YOLO (.txt)</span>
               </label>
-              <button id="btn-generate-templates" class="btn btn-success btn-block btn-lg" disabled>
-                ✂️ Gerar Templates (<span id="approved-count">0</span>)
-              </button>
+              <div class="generate-actions-row">
+                <button id="btn-generate-templates" class="btn btn-success btn-lg" disabled>
+                  ✂️ Gerar Templates (<span id="approved-count">0</span>)
+                </button>
+                <button id="btn-report-pdf" class="btn btn-secondary btn-lg" title="Baixar Relatório Executivo PDF com gráfico Share of Voice e melhores recortes" disabled>
+                  📄 PDF
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -357,9 +393,14 @@
         </div>
       </section>
 
-      <!-- ==================== ABA 3: CONSULTA DE TEMPLATES ==================== -->
+      <!-- ==================== ABA 3: CONSULTA DE TEMPLATES & HISTÓRICO ==================== -->
       <section id="tab-templates" class="tab-pane">
-        <div class="templates-layout">
+        <div class="subtab-bar">
+          <button id="subtab-tpl-gallery" class="subtab-btn active">🖼️ Templates Criados</button>
+          <button id="subtab-tpl-history" class="subtab-btn">📊 Histórico &amp; Gasto Gemini</button>
+        </div>
+
+        <div id="tpl-subview-gallery" class="templates-layout">
           <div class="card batches-sidebar">
             <div class="panel-header">
               <h3>Pastas Criadas</h3>
@@ -391,6 +432,31 @@
             </div>
             <div id="templates-gallery" class="templates-gallery">
               <div class="empty-list-msg">Nenhum lote selecionado.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-view Dashboard de Histórico & Controle de Gasto Gemini -->
+        <div id="tpl-subview-history" class="history-dashboard hidden">
+          <div class="kpi-row-5">
+            <div class="kpi-card"><span>Vídeos Processados</span><strong id="kpi-jobs">0</strong></div>
+            <div class="kpi-card"><span>Aparições Localizadas</span><strong id="kpi-dets">0</strong></div>
+            <div class="kpi-card green"><span>Templates no Disco</span><strong id="kpi-tpls">0</strong></div>
+            <div class="kpi-card"><span>Tokens Gemini Usados</span><strong id="kpi-tokens">0</strong></div>
+            <div class="kpi-card accent"><span>Gasto Acumulado IA</span><strong id="kpi-cost-brl">R$ 0,00</strong><small id="kpi-cost-usd" class="muted">$0.0000</small></div>
+          </div>
+
+          <div class="history-grid">
+            <div class="card">
+              <div class="panel-header">
+                <h3>🎬 Últimas Análises Realizadas</h3>
+                <button id="btn-refresh-history" class="btn btn-ghost btn-xs">🔄 Atualizar</button>
+              </div>
+              <div id="history-jobs-list" class="history-jobs-list"></div>
+            </div>
+            <div class="card">
+              <h3>🏆 Marcas Mais Processadas</h3>
+              <div id="history-top-brands" class="top-brands-list" style="margin-top:10px;"></div>
             </div>
           </div>
         </div>
@@ -627,7 +693,7 @@
                 </div>
               </div>
               <div id="updater-status-box" class="updater-box">
-                <div>Versão instalada: <strong id="upd-cur-ver">v1.0.4</strong></div>
+                <div>Versão instalada: <strong id="upd-cur-ver">v1.1.0</strong></div>
                 <div id="upd-msg" class="muted small">Clique em verificar para consultar o GitHub.</div>
                 <div id="upd-progress-wrap" class="progress-bar-track hidden" style="margin-top:6px;">
                   <div id="upd-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
@@ -1106,8 +1172,14 @@
           </div>
         </div>
         <div class="inspector-side">
+          <div class="insp-nav-row">
+            <button id="btn-insp-prev" class="btn btn-ghost btn-sm">◀ Anterior</button>
+            <span id="insp-counter" class="mono muted">1 / 1</span>
+            <button id="btn-insp-next" class="btn btn-ghost btn-sm">Próxima ▶</button>
+          </div>
           <div class="insp-metric"><span>Marca</span><strong id="insp-brand">-</strong></div>
           <div class="insp-metric"><span>Confiabilidade</span><strong id="insp-conf">-</strong></div>
+          <div class="insp-metric"><span>Nitidez</span><strong id="insp-sharp">-</strong></div>
           <div class="insp-metric"><span>Timestamp</span><strong id="insp-time">-</strong></div>
           <div class="insp-metric"><span>Motor / Origem</span><strong id="insp-method">-</strong></div>
           <div class="insp-metric"><span>Coordenadas</span><strong id="insp-box" class="mono">-</strong></div>
@@ -1117,7 +1189,11 @@
             <span>Aprovado para gerar template</span>
           </label>
           <button id="btn-insp-jump" class="btn btn-secondary btn-block">🎯 Ir para este segundo no Player</button>
-          <button id="btn-insp-save" class="btn btn-primary btn-block">💾 Salvar Ajuste do Recorte</button>
+          <button id="btn-insp-save" class="btn btn-primary btn-block">💾 Salvar &amp; Próxima (Enter)</button>
+          <div class="shortcuts-legend">
+            <span>Atalhos:</span>
+            <kbd>A</kbd> Aprovar • <kbd>R</kbd> Reprovar • <kbd>←</kbd><kbd>→</kbd> Navegar • <kbd>Enter</kbd> Salvar
+          </div>
         </div>
       </div>
     </div>
@@ -1182,7 +1258,7 @@
         <div class="cost-hero" style="grid-template-columns: 1fr 1fr;">
           <div class="cost-card">
             <span>Versão Instalada</span>
-            <strong id="m-upd-cur">v1.0.4</strong>
+            <strong id="m-upd-cur">v1.1.0</strong>
           </div>
           <div class="cost-card accent">
             <span>Versão no GitHub</span>
@@ -1200,6 +1276,36 @@
       <div class="modal-footer">
         <button id="btn-m-upd-check" class="btn btn-secondary">🔄 Verificar Novamente</button>
         <button id="btn-m-upd-apply" class="btn btn-success hidden">⬇️ Baixar e Atualizar Agora</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 6: FILA EM LOTE (MÚLTIPLOS VÍDEOS) ==================== -->
+  <div id="modal-batch-queue" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3>📋 Fila de Processamento em Lote</h3>
+          <p class="muted small">Adicione vários vídeos e processe todos automaticamente com as marcas e motor selecionados na Tela Principal.</p>
+        </div>
+        <button class="btn-icon modal-close" data-close="modal-batch-queue">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="btn-row" style="margin-bottom:12px;">
+          <button id="btn-queue-add-local" class="btn btn-secondary btn-sm">💻 + Adicionar Vídeos da Máquina</button>
+          <button id="btn-queue-clear" class="btn btn-ghost btn-sm">🧹 Limpar Concluídos/Fila</button>
+          <label class="checkbox-inline small" style="margin-left:auto;">
+            <input id="chk-queue-auto-tpl" type="checkbox" checked />
+            <span>Gerar templates automaticamente ao fim de cada vídeo</span>
+          </label>
+        </div>
+        <div id="queue-items-list" class="queue-items-list">
+          <div class="empty-list-msg">Nenhum vídeo na fila. Clique em "+ Adicionar Vídeos da Máquina" ou adicione pelo Navegador do Servidor.</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-queue-stop" class="btn btn-danger hidden">⏹ Parar Fila</button>
+        <button id="btn-queue-start" class="btn btn-primary">▶ Iniciar Processamento da Fila</button>
       </div>
     </div>
   </div>

@@ -95,12 +95,24 @@ class Database:
                     detections_count INTEGER NOT NULL DEFAULT 0,
                     templates_generated INTEGER NOT NULL DEFAULT 0,
                     estimated_cost_usd REAL NOT NULL DEFAULT 0.0,
+                    estimated_cost_brl REAL NOT NULL DEFAULT 0.0,
+                    tokens_in INTEGER NOT NULL DEFAULT 0,
+                    tokens_out INTEGER NOT NULL DEFAULT 0,
                     created_by TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     finished_at TEXT NOT NULL DEFAULT ''
                 );
                 """
             )
+            # Migração segura para bancos criados em versões anteriores
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+            for col_name, col_def in (
+                ("estimated_cost_brl", "REAL NOT NULL DEFAULT 0.0"),
+                ("tokens_in", "INTEGER NOT NULL DEFAULT 0"),
+                ("tokens_out", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE jobs ADD COLUMN {col_name} {col_def}")
 
     # --- Users ---
     def get_user(self, username: str) -> Optional[Dict[str, Any]]:
@@ -324,7 +336,7 @@ class Database:
             cur = conn.execute("DELETE FROM brands WHERE id = ?", (brand_id,))
             return cur.rowcount > 0
 
-    # --- Jobs ---
+    # --- Jobs & Dashboard ---
     def save_job(self, job: Dict[str, Any]) -> None:
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -332,8 +344,8 @@ class Database:
                 INSERT OR REPLACE INTO jobs
                 (id, video_name, video_path, source_type, brands_json, engine_mode, status,
                  frames_analyzed, detections_count, templates_generated, estimated_cost_usd,
-                 created_by, created_at, finished_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 estimated_cost_brl, tokens_in, tokens_out, created_by, created_at, finished_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job["id"],
@@ -347,10 +359,22 @@ class Database:
                     int(job.get("detections_count", 0)),
                     int(job.get("templates_generated", 0)),
                     float(job.get("estimated_cost_usd", 0.0)),
+                    float(job.get("estimated_cost_brl", 0.0)),
+                    int(job.get("tokens_in", 0)),
+                    int(job.get("tokens_out", 0)),
                     job.get("created_by", ""),
                     job.get("created_at", datetime.now().isoformat(timespec="seconds")),
                     job.get("finished_at", ""),
                 ),
+            )
+
+    def increment_job_templates(self, job_id: str, added_count: int) -> None:
+        if not job_id or added_count <= 0:
+            return
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE jobs SET templates_generated = templates_generated + ? WHERE id = ?",
+                (int(added_count), job_id),
             )
 
     def list_jobs(self, limit: int = 30) -> List[Dict[str, Any]]:
@@ -364,3 +388,44 @@ class Database:
                 d["brands"] = json.loads(d.pop("brands_json", "[]") or "[]")
                 out.append(d)
             return out
+
+    def get_dashboard_summary(self) -> Dict[str, Any]:
+        """Retorna KPIs históricos da estação, ranking de marcas e gasto acumulado da API Gemini."""
+        with self._lock, self._connect() as conn:
+            agg = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_jobs,
+                    COALESCE(SUM(frames_analyzed), 0) AS total_frames,
+                    COALESCE(SUM(detections_count), 0) AS total_detections,
+                    COALESCE(SUM(templates_generated), 0) AS total_templates,
+                    COALESCE(SUM(estimated_cost_usd), 0.0) AS total_cost_usd,
+                    COALESCE(SUM(estimated_cost_brl), 0.0) AS total_cost_brl,
+                    COALESCE(SUM(tokens_in), 0) AS total_tokens_in,
+                    COALESCE(SUM(tokens_out), 0) AS total_tokens_out
+                FROM jobs
+                """
+            ).fetchone()
+            recent = self.list_jobs(limit=20)
+
+        brand_freq: Dict[str, int] = {}
+        for j in recent:
+            for b in j.get("brands") or []:
+                brand_freq[b] = brand_freq.get(b, 0) + 1
+        top_brands = sorted(
+            [{"name": k, "jobs_count": v} for k, v in brand_freq.items()],
+            key=lambda x: x["jobs_count"],
+            reverse=True,
+        )[:8]
+
+        return {
+            "total_jobs": int(agg["total_jobs"] or 0),
+            "total_frames": int(agg["total_frames"] or 0),
+            "total_detections": int(agg["total_detections"] or 0),
+            "total_templates": int(agg["total_templates"] or 0),
+            "total_cost_usd": round(float(agg["total_cost_usd"] or 0.0), 4),
+            "total_cost_brl": round(float(agg["total_cost_brl"] or 0.0), 2),
+            "total_tokens": int((agg["total_tokens_in"] or 0) + (agg["total_tokens_out"] or 0)),
+            "top_brands": top_brands,
+            "recent_jobs": recent,
+        }

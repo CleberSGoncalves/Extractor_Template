@@ -162,23 +162,37 @@ def run_e2e(screenshot_dir: Path | None = None) -> None:
             page.wait_for_selector("#scan-state-badge.completed", timeout=45000)
             det_count = int(page.text_content("#detections-count-badge") or "0")
             assert det_count >= 2, f"Esperava >=2 detecções na UI, obteve {det_count}"
+            assert page.locator("#live-strip-wrap .strip-chip").count() >= 2, "Esteira Ao Vivo (Live Strip) não populou!"
+            assert page.locator("#timeline-heatmap .hm-cell").count() == 60, "Mapa de Calor da timeline não renderizou!"
+            assert page.locator(".det-card .sharp-badge").count() >= 2, "Selo de nitidez ausente nos cards!"
+            assert not page.is_disabled("#btn-report-pdf"), "Botão Relatório PDF deveria estar habilitado!"
             if screenshot_dir:
                 page.screenshot(path=str(screenshot_dir / "03_process_completed.png"))
 
-            # Abre Inspetor de Frame na 1ª detecção
+            # Abre Inspetor de Frame na 1ª detecção e testa navegação + atalhos de teclado (ArrowRight, A, Enter)
             page.locator(".det-open-btn").first.click()
             page.wait_for_selector("#modal-frame-inspector:not(.hidden)")
-            page.wait_for_timeout(400)
+            page.wait_for_timeout(300)
+            assert page.is_visible("#insp-sharp .sharp-badge")
+            page.keyboard.press("ArrowRight")
+            page.wait_for_timeout(200)
+            assert "2 /" in (page.text_content("#insp-counter") or "")
+            page.keyboard.press("a")
             if screenshot_dir:
                 page.screenshot(path=str(screenshot_dir / "04_frame_inspector.png"))
             page.click('#modal-frame-inspector .modal-close')
+
+            # Testa abertura do modal Fila em Lote
+            page.click("#btn-open-queue")
+            page.wait_for_selector("#modal-batch-queue:not(.hidden)")
+            page.click('#modal-batch-queue .modal-close')
 
             # Marca YOLO e clica em Gerar Templates
             page.check("#chk-export-yolo")
             page.click("#btn-generate-templates")
             page.wait_for_timeout(1200)
 
-            # 5) Aba Consulta de Templates -> valida pastas e imagens renderizadas
+            # 5) Aba Consulta de Templates -> valida galeria + sub-aba Histórico & Gasto Gemini
             page.click('.nav-tab[data-tab="templates"]')
             page.wait_for_selector(".batch-row", timeout=8000)
             page.wait_for_selector(".tpl-card img", timeout=8000)
@@ -188,6 +202,13 @@ def run_e2e(screenshot_dir: Path | None = None) -> None:
             assert img_ok, "Imagens dos templates não renderizaram corretamente!"
             if screenshot_dir:
                 page.screenshot(path=str(screenshot_dir / "05_templates_gallery.png"))
+
+            page.click("#subtab-tpl-history")
+            page.wait_for_selector("#tpl-subview-history:not(.hidden)", timeout=5000)
+            page.wait_for_timeout(400)
+            assert int(page.text_content("#kpi-jobs") or "0") >= 1
+            if screenshot_dir:
+                page.screenshot(path=str(screenshot_dir / "05b_history_dashboard.png"))
 
             # 6) Aba Logs -> confirma eventos registrados
             page.click('.nav-tab[data-tab="logs"]')

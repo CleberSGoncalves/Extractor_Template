@@ -22,7 +22,52 @@
     inspectorDragBox: null,
     serverSubpath: "",
     viewMode: "player", // player | live
+    soundEnabled: localStorage.getItem("et_sound") !== "0",
+    lastSoundAt: 0,
+    queueSnapshot: { running: false, total: 0, items: [] },
   };
+
+  // ==================== WEB AUDIO API (ALERTA SONORO SUTIL SEM ARQUIVOS EXTERNOS) ====================
+  let _audioCtx = null;
+  function playTone(freq, durationMs, type = "sine", gainVal = 0.045) {
+    if (!STATE.soundEnabled) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!_audioCtx) _audioCtx = new AC();
+      if (_audioCtx.state === "suspended") _audioCtx.resume();
+      const osc = _audioCtx.createOscillator();
+      const gain = _audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(gainVal, _audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, _audioCtx.currentTime + durationMs / 1000);
+      osc.connect(gain);
+      gain.connect(_audioCtx.destination);
+      osc.start();
+      osc.stop(_audioCtx.currentTime + durationMs / 1000);
+    } catch (_) {}
+  }
+
+  function playDetectionSound() {
+    const now = Date.now();
+    if (now - STATE.lastSoundAt < 1400) return;
+    STATE.lastSoundAt = now;
+    playTone(880, 95, "sine", 0.04);
+    setTimeout(() => playTone(1174, 110, "sine", 0.035), 75);
+  }
+
+  function playCompleteSound() {
+    playTone(587, 130, "triangle", 0.05);
+    setTimeout(() => playTone(784, 140, "triangle", 0.05), 110);
+    setTimeout(() => playTone(1046, 240, "triangle", 0.05), 220);
+  }
+
+  function sharpnessBadgeHtml(label) {
+    if (label === "high") return '<span class="sharp-badge high">🟢 Nítido</span>';
+    if (label === "low") return '<span class="sharp-badge low">🔴 Borrado</span>';
+    return '<span class="sharp-badge medium">🟡 Médio</span>';
+  }
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) =>
@@ -144,7 +189,7 @@
 
     syncCapabilitiesUI();
     connectWebSocket();
-    await Promise.all([loadBrands(), loadSettings(), loadLogs(), loadTemplatesBatches(), checkUpdaterStatus()]);
+    await Promise.all([loadBrands(), loadSettings(), loadLogs(), loadTemplatesBatches(), checkUpdaterStatus(), loadQueue(), loadDashboardHistory()]);
   }
 
   function syncCapabilitiesUI() {
@@ -204,15 +249,23 @@
           STATE.detections.push(msg.detection);
           renderDetectionsList();
           renderTimelineMarkers();
+          renderTimelineHeatmap();
+          pushLiveStripItem(msg.detection);
+          triggerTargetLockEffect(msg.detection);
+          playDetectionSound();
         } else if (msg.type === "scan_status") {
           updateScanStateUI(msg.state, msg.progress);
         } else if (msg.type === "scan_complete") {
           updateScanStateUI(msg.state, msg.progress);
+          playCompleteSound();
           toast(msg.progress?.message || "Varredura finalizada!", "success");
           setViewMode("player");
+          loadDashboardHistory();
         } else if (msg.type === "scan_error") {
           updateScanStateUI("error", msg.progress);
           toast(msg.message || "Erro na varredura.", "error");
+        } else if (msg.type === "queue_update") {
+          renderQueueState(msg.queue);
         }
       } catch (_) {}
     };
@@ -282,6 +335,49 @@
     document.querySelectorAll(".modal-close").forEach((btn) => {
       btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden"));
     });
+
+    // Som alerta
+    const btnSound = $("btn-toggle-sound");
+    const syncSoundBtn = () => {
+      btnSound.textContent = STATE.soundEnabled ? "🔊 Som" : "🔇 Mudo";
+      btnSound.classList.toggle("muted", !STATE.soundEnabled);
+    };
+    syncSoundBtn();
+    btnSound.addEventListener("click", () => {
+      STATE.soundEnabled = !STATE.soundEnabled;
+      localStorage.setItem("et_sound", STATE.soundEnabled ? "1" : "0");
+      syncSoundBtn();
+      if (STATE.soundEnabled) playTone(880, 90, "sine", 0.04);
+    });
+
+    // Fila em Lote
+    $("btn-open-queue").addEventListener("click", () => {
+      $("modal-batch-queue").classList.remove("hidden");
+      loadQueue();
+    });
+    $("btn-queue-add-local").addEventListener("click", queuePickLocalVideos);
+    $("btn-queue-clear").addEventListener("click", async () => {
+      const r = await api("/api/queue/clear", { method: "POST" });
+      renderQueueState(r.queue);
+    });
+    $("btn-queue-start").addEventListener("click", startBatchQueue);
+    $("btn-queue-stop").addEventListener("click", async () => {
+      const r = await api("/api/queue/stop", { method: "POST" });
+      renderQueueState(r.queue);
+    });
+
+    // Relatório PDF
+    $("btn-report-pdf").addEventListener("click", downloadExecutivePdf);
+
+    // Sub-abas em Consulta de Templates (Galeria | Histórico & Gasto Gemini)
+    $("subtab-tpl-gallery").addEventListener("click", () => switchTemplatesSubview("gallery"));
+    $("subtab-tpl-history").addEventListener("click", () => switchTemplatesSubview("history"));
+    $("btn-refresh-history").addEventListener("click", loadDashboardHistory);
+
+    // Navegação & Atalhos no Inspetor de Frame
+    $("btn-insp-prev").addEventListener("click", () => navigateInspector(-1));
+    $("btn-insp-next").addEventListener("click", () => navigateInspector(1));
+    window.addEventListener("keydown", handleInspectorKeyboard);
 
     // Aba 1: Origem vídeo
     $("btn-load-local").addEventListener("click", pickLocalVideo);
@@ -353,7 +449,7 @@
       jumpVideoTo(STATE.inspectorDet.timestamp_sec);
       $("modal-frame-inspector").classList.add("hidden");
     });
-    $("btn-insp-save").addEventListener("click", saveInspectorAdjustment);
+    $("btn-insp-save").addEventListener("click", () => saveInspectorAdjustment(true));
 
     // Modal Server Browser
     $("btn-srv-up").addEventListener("click", () => openServerBrowser($("btn-srv-up").dataset.parent || ""));
@@ -475,15 +571,18 @@
     }
 
     empty.classList.add("hidden");
+    const varOv = $("var-scanner-overlay");
     if (mode === "live") {
       vid.pause();
       vid.classList.add("hidden");
       ov.classList.add("hidden");
       live.classList.remove("hidden");
       hud.classList.toggle("hidden", STATE.scanState !== "running");
+      if (varOv) varOv.classList.toggle("hidden", STATE.scanState !== "running");
     } else {
       live.classList.add("hidden");
       hud.classList.add("hidden");
+      if (varOv) varOv.classList.add("hidden");
       vid.classList.remove("hidden");
       ov.classList.remove("hidden");
     }
@@ -648,7 +747,26 @@
       res.videos.forEach((v) => {
         const row = document.createElement("div");
         row.className = "srv-row";
-        row.innerHTML = `<div class="srv-row-left">🎬 ${esc(v.name)}</div><div class="srv-row-meta">${v.size_mb} MB • ${esc(v.modified)}</div>`;
+        row.innerHTML = `
+          <div class="srv-row-left">🎬 ${esc(v.name)}</div>
+          <div class="btn-row">
+            <span class="srv-row-meta">${v.size_mb} MB • ${esc(v.modified)}</span>
+            <button class="btn btn-ghost btn-xs srv-add-q-btn" title="Adicionar à fila em lote">+ Fila</button>
+          </div>
+        `;
+        row.querySelector(".srv-add-q-btn").addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          try {
+            const qRes = await api("/api/queue/add", {
+              method: "POST",
+              json: { paths: [v.full_path], source_type: "server" },
+            });
+            renderQueueState(qRes.queue);
+            toast(`"${v.name}" adicionado à fila em lote!`, "success");
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
         row.addEventListener("click", async () => {
           try {
             const inspected = await api("/api/video/inspect", {
@@ -730,6 +848,9 @@
     STATE.detections = [];
     renderDetectionsList();
     renderTimelineMarkers();
+    renderTimelineHeatmap();
+    $("live-strip-track").innerHTML = "";
+    $("live-strip-wrap").classList.add("hidden");
     setViewMode("live");
 
     const speedProfile = $("scan-speed-profile").value || "balanced";
@@ -767,6 +888,12 @@
     $("scan-progress-stats").textContent = `${progress.percent || 0}% • ${progress.current_time || "00:00"} • ETA ${etaTxt}`;
     $("live-hud-text").textContent = `VARRENDO ${progress.current_time || "00:00"} (${progress.percent || 0}%)`;
 
+    // Telemetria ao vivo
+    if ($("tele-fps")) $("tele-fps").textContent = Number(progress.rate_fps || 0).toFixed(1);
+    if ($("tele-analyzed")) $("tele-analyzed").textContent = progress.frames_analyzed || 0;
+    if ($("tele-cuts")) $("tele-cuts").textContent = progress.scene_cuts_detected || 0;
+    if ($("tele-skipped")) $("tele-skipped").textContent = progress.skipped_frames || 0;
+
     const counts = progress.brand_counts || {};
     $("scan-brand-counters").innerHTML = Object.entries(counts)
       .map(([name, cnt]) => `<span class="brand-counter-pill">${esc(name)}: <strong>${cnt}</strong></span>`)
@@ -792,6 +919,8 @@
     $("btn-resume-scan").classList.toggle("hidden", state !== "paused");
     $("btn-cancel-scan").classList.toggle("hidden", state !== "running" && state !== "paused");
     $("live-scan-hud").classList.toggle("hidden", !(state === "running" && STATE.viewMode === "live"));
+    const varOv = $("var-scanner-overlay");
+    if (varOv) varOv.classList.toggle("hidden", !(state === "running" && STATE.viewMode === "live"));
 
     if (progress) updateScanProgress(progress, null);
   }
@@ -821,6 +950,7 @@
     $("detections-count-badge").textContent = STATE.detections.length;
     $("approved-count").textContent = approvedTotal;
     $("btn-generate-templates").disabled = approvedTotal === 0;
+    $("btn-report-pdf").disabled = STATE.detections.length === 0;
     $("btn-select-best").disabled = STATE.detections.length === 0;
 
     if (!filtered.length) {
@@ -843,11 +973,11 @@
             <span class="det-time">${esc(d.timestamp_formatted)}</span>
           </div>
           <div class="det-conf-bar">
-            <span>Confiança:</span>
+            <span>Conf.:</span>
             <span class="conf-pill ${confCls}">${Math.round(d.confidence)}%</span>
-            <span>• ${d.manually_adjusted ? "✂️ Ajustado" : esc(d.method)}</span>
+            ${sharpnessBadgeHtml(d.sharpness_label)}
           </div>
-          <div class="det-method">${esc(d.matched_text || d.placement || "")}</div>
+          <div class="det-method">${d.manually_adjusted ? "✂️ Ajustado • " : ""}${esc(d.matched_text || d.placement || d.method || "")}</div>
         </div>
         <button class="btn btn-ghost btn-xs det-open-btn">🔍 Ver</button>
       `;
@@ -901,14 +1031,20 @@
     }
   }
 
-  // Inspetor de Frame + Ajuste Manual de Bounding Box
+  // Inspetor de Frame + Ajuste Manual + Atalhos de Teclado
   function openFrameInspector(det) {
     STATE.inspectorDet = det;
     STATE.inspectorDragBox = [...det.box];
+    const idx = STATE.detections.findIndex((x) => x.id === det.id);
+    if ($("insp-counter")) $("insp-counter").textContent = `${idx + 1} / ${STATE.detections.length}`;
+    if ($("btn-insp-prev")) $("btn-insp-prev").disabled = idx <= 0;
+    if ($("btn-insp-next")) $("btn-insp-next").disabled = idx < 0 || idx >= STATE.detections.length - 1;
+
     $("insp-title").textContent = `Frame ${det.timestamp_formatted} — ${det.brand_name}`;
     $("insp-subtitle").textContent = `Resolução: ${det.frame_width}×${det.frame_height} • ${det.matched_text || ""}`;
     $("insp-brand").textContent = det.brand_name;
     $("insp-conf").textContent = `${det.confidence}%`;
+    if ($("insp-sharp")) $("insp-sharp").innerHTML = sharpnessBadgeHtml(det.sharpness_label);
     $("insp-time").textContent = det.timestamp_formatted;
     $("insp-method").textContent = det.method;
     $("insp-box").textContent = `[${det.box.join(", ")}]`;
@@ -921,6 +1057,43 @@
     };
     img.src = authUrl(det.frame_url);
     $("modal-frame-inspector").classList.remove("hidden");
+  }
+
+  function navigateInspector(delta) {
+    if (!STATE.inspectorDet || !STATE.detections.length) return;
+    const idx = STATE.detections.findIndex((x) => x.id === STATE.inspectorDet.id);
+    const nextIdx = idx + delta;
+    if (nextIdx >= 0 && nextIdx < STATE.detections.length) {
+      openFrameInspector(STATE.detections[nextIdx]);
+    }
+  }
+
+  function handleInspectorKeyboard(e) {
+    const modal = $("modal-frame-inspector");
+    if (!modal || modal.classList.contains("hidden")) return;
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) && document.activeElement.type !== "checkbox") {
+      return;
+    }
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      navigateInspector(-1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      navigateInspector(1);
+    } else if (e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      $("insp-approved-chk").checked = true;
+      toast("Marcado como Aprovado (pressione Enter para salvar e avançar)", "success");
+    } else if (e.key.toLowerCase() === "r") {
+      e.preventDefault();
+      $("insp-approved-chk").checked = false;
+      toast("Marcado como Reprovado (pressione Enter para salvar e avançar)", "warning");
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      saveInspectorAdjustment(true);
+    } else if (e.key === "Escape") {
+      modal.classList.add("hidden");
+    }
   }
 
   function drawInspectorCanvas() {
@@ -969,7 +1142,7 @@
     window.addEventListener("mouseup", () => { dragging = false; });
   }
 
-  async function saveInspectorAdjustment() {
+  async function saveInspectorAdjustment(advanceNext = false) {
     const det = STATE.inspectorDet;
     if (!det) return;
     try {
@@ -983,11 +1156,251 @@
       const idx = STATE.detections.findIndex((x) => x.id === det.id);
       if (idx >= 0) STATE.detections[idx] = res.detection;
       renderDetectionsList();
-      $("modal-frame-inspector").classList.add("hidden");
-      toast("Ajuste do frame salvo com sucesso!", "success");
+      if (advanceNext && idx >= 0 && idx < STATE.detections.length - 1) {
+        openFrameInspector(STATE.detections[idx + 1]);
+      } else {
+        $("modal-frame-inspector").classList.add("hidden");
+      }
+      toast("Ajuste do frame salvo!", "success");
     } catch (err) {
       toast(err.message, "error");
     }
+  }
+
+  // ==================== VISUAL AO VIVO: TARGET LOCK, LIVE STRIP, HEATMAP ====================
+  let _lockTimer = null;
+  function triggerTargetLockEffect(det) {
+    const stage = $("video-stage");
+    const banner = $("target-lock-banner");
+    if (!stage || !banner) return;
+    const col = det.color || "#06B6D4";
+    stage.style.setProperty("--flash-color", col);
+    stage.classList.add("target-flash");
+    banner.style.borderColor = col;
+    banner.innerHTML = `<span class="color-dot" style="background:${esc(col)}"></span> 🎯 ALVO LOCALIZADO • ${esc(det.brand_name)} • ${Math.round(det.confidence)}% • ${esc(det.timestamp_formatted)}`;
+    banner.classList.remove("hidden");
+    if (_lockTimer) clearTimeout(_lockTimer);
+    _lockTimer = setTimeout(() => {
+      stage.classList.remove("target-flash");
+      banner.classList.add("hidden");
+    }, 2100);
+  }
+
+  function pushLiveStripItem(det) {
+    const wrap = $("live-strip-wrap");
+    const track = $("live-strip-track");
+    if (!wrap || !track) return;
+    wrap.classList.remove("hidden");
+    const chip = document.createElement("div");
+    chip.className = "strip-chip";
+    chip.style.borderLeftColor = det.color || "#06B6D4";
+    chip.innerHTML = `
+      <img src="${authUrl(det.thumb_url)}" alt="${esc(det.brand_name)}" />
+      <div class="strip-chip-txt">
+        <strong>${esc(det.brand_name)} ${Math.round(det.confidence)}%</strong>
+        <span>${esc(det.timestamp_formatted)}</span>
+      </div>
+    `;
+    chip.addEventListener("click", () => openFrameInspector(det));
+    track.prepend(chip);
+    while (track.children.length > 16) track.lastChild.remove();
+  }
+
+  function renderTimelineHeatmap() {
+    const hm = $("timeline-heatmap");
+    if (!hm) return;
+    hm.innerHTML = "";
+    const dur = STATE.loadedVideo?.duration_sec || $("main-video").duration || 0;
+    if (!dur || !STATE.detections.length) return;
+    const buckets = Array.from({ length: 60 }, () => ({ count: 0, color: "#06B6D4" }));
+    STATE.detections.forEach((d) => {
+      const idx = Math.max(0, Math.min(59, Math.floor((d.timestamp_sec / dur) * 60)));
+      buckets[idx].count += 1;
+      buckets[idx].color = d.color || "#06B6D4";
+    });
+    const maxC = Math.max(1, ...buckets.map((b) => b.count));
+    buckets.forEach((b) => {
+      const cell = document.createElement("div");
+      cell.className = "hm-cell";
+      if (b.count > 0) {
+        cell.style.background = b.color;
+        cell.style.opacity = String(0.3 + 0.7 * (b.count / maxC));
+      }
+      hm.appendChild(cell);
+    });
+  }
+
+  // ==================== RELATÓRIO PDF, FILA EM LOTE & DASHBOARD HISTÓRICO ====================
+  async function downloadExecutivePdf() {
+    const btn = $("btn-report-pdf");
+    btn.disabled = true;
+    btn.textContent = "⏳ PDF...";
+    try {
+      const resp = await fetch("/api/scan/report-pdf", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${STATE.token}` },
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || `Erro HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Relatorio_Repucom_${(STATE.loadedVideo?.name || "analise").replace(/\.[^.]+$/, "")}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast("Relatório Executivo PDF baixado com sucesso!", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = STATE.detections.length === 0;
+      btn.textContent = "📄 PDF";
+    }
+  }
+
+  async function loadQueue() {
+    try {
+      const q = await api("/api/queue");
+      renderQueueState(q);
+    } catch (_) {}
+  }
+
+  function renderQueueState(q) {
+    STATE.queueSnapshot = q || { running: false, total: 0, items: [] };
+    $("queue-count-badge").textContent = STATE.queueSnapshot.pending || STATE.queueSnapshot.total || 0;
+    $("btn-queue-start").classList.toggle("hidden", !!STATE.queueSnapshot.running);
+    $("btn-queue-stop").classList.toggle("hidden", !STATE.queueSnapshot.running);
+
+    const list = $("queue-items-list");
+    if (!list) return;
+    if (!STATE.queueSnapshot.items.length) {
+      list.innerHTML = '<div class="empty-list-msg">Nenhum vídeo na fila. Adicione vários vídeos da máquina ou pelo Navegador do Servidor.</div>';
+      return;
+    }
+    list.innerHTML = "";
+    STATE.queueSnapshot.items.forEach((it) => {
+      const row = document.createElement("div");
+      row.className = `queue-row ${esc(it.status)}`;
+      const icons = { pending: "⏳", running: "🔄", completed: "✅", error: "❌", cancelled: "⏹" };
+      row.innerHTML = `
+        <div class="hist-job-meta">
+          <strong>${icons[it.status] || "🎬"} ${esc(it.video_name)}</strong>
+          <span class="muted small">${it.width}×${it.height} • ${esc(it.duration_formatted)} • ${it.size_mb} MB — ${esc(it.message)}</span>
+        </div>
+        ${it.status !== "running" ? `<button class="btn btn-ghost btn-xs q-rem-btn">✕</button>` : '<span class="status-badge running">Processando</span>'}
+      `;
+      const rem = row.querySelector(".q-rem-btn");
+      if (rem) {
+        rem.addEventListener("click", async () => {
+          const r = await api(`/api/queue/${it.id}`, { method: "DELETE" });
+          renderQueueState(r.queue);
+        });
+      }
+      list.appendChild(row);
+    });
+  }
+
+  async function queuePickLocalVideos() {
+    try {
+      const r = await api("/api/queue/pick-local", { method: "POST" });
+      if (!r.cancelled) {
+        renderQueueState(r.queue);
+        toast(`${(r.added || []).length} vídeo(s) adicionado(s) à fila!`, "success");
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function startBatchQueue() {
+    if (STATE.selectedBrandIds.size === 0) {
+      toast("Selecione pelo menos uma marca na Tela Principal antes de iniciar a fila.", "warning");
+      return;
+    }
+    try {
+      const r = await api("/api/queue/start", {
+        method: "POST",
+        json: {
+          brand_ids: Array.from(STATE.selectedBrandIds),
+          engine_mode: STATE.selectedEngine,
+          speed_profile: $("scan-speed-profile").value || "balanced",
+          auto_generate_templates: $("chk-queue-auto-tpl").checked,
+          export_yolo: $("chk-export-yolo").checked,
+        },
+      });
+      renderQueueState(r.queue);
+      $("modal-batch-queue").classList.add("hidden");
+      setViewMode("live");
+      toast("Fila em lote iniciada! Acompanhe ao vivo no player.", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function switchTemplatesSubview(view) {
+    $("subtab-tpl-gallery").classList.toggle("active", view === "gallery");
+    $("subtab-tpl-history").classList.toggle("active", view === "history");
+    $("tpl-subview-gallery").classList.toggle("hidden", view !== "gallery");
+    $("tpl-subview-history").classList.toggle("hidden", view !== "history");
+    if (view === "history") loadDashboardHistory();
+  }
+
+  async function loadDashboardHistory() {
+    try {
+      const d = await api("/api/dashboard/summary");
+      $("kpi-jobs").textContent = d.total_jobs || 0;
+      $("kpi-dets").textContent = d.total_detections || 0;
+      $("kpi-tpls").textContent = d.templates_on_disk ?? d.total_templates ?? 0;
+      $("kpi-tokens").textContent = (d.total_tokens || 0).toLocaleString("pt-BR");
+      $("kpi-cost-brl").textContent = `R$ ${(d.total_cost_brl || 0).toFixed(2).replace(".", ",")}`;
+      $("kpi-cost-usd").textContent = `$${(d.total_cost_usd || 0).toFixed(4)}`;
+
+      const jList = $("history-jobs-list");
+      jList.innerHTML = "";
+      if (!d.recent_jobs?.length) {
+        jList.innerHTML = '<div class="empty-list-msg">Nenhuma análise registrada ainda.</div>';
+      } else {
+        d.recent_jobs.forEach((j) => {
+          const row = document.createElement("div");
+          row.className = "hist-job-row";
+          row.innerHTML = `
+            <div class="hist-job-meta">
+              <strong>🎬 ${esc(j.video_name)}</strong>
+              <span class="muted small">${esc((j.brands || []).join(", "))} • Motor: ${esc(j.engine_mode)} • ${j.detections_count} det. • ${j.templates_generated} tpl • ${esc(j.created_by)}</span>
+            </div>
+            <button class="btn btn-ghost btn-xs hist-reload-btn">Abrir</button>
+          `;
+          row.querySelector(".hist-reload-btn").addEventListener("click", async () => {
+            try {
+              const insp = await api("/api/video/inspect", { method: "POST", json: { path: j.video_path, source_type: j.source_type || "local" } });
+              loadVideoIntoPlayer(insp.video, j.source_type || "local");
+              switchTab("process");
+              toast(`Vídeo recarregado: ${j.video_name}`, "success");
+            } catch (err) {
+              toast("Arquivo original não encontrado no disco: " + err.message, "warning");
+            }
+          });
+          jList.appendChild(row);
+        });
+      }
+
+      const bList = $("history-top-brands");
+      bList.innerHTML = "";
+      if (!d.top_brands?.length) {
+        bList.innerHTML = '<div class="empty-list-msg">Sem dados de marcas ainda.</div>';
+      } else {
+        d.top_brands.forEach((tb, i) => {
+          const row = document.createElement("div");
+          row.className = "top-brand-bar";
+          row.innerHTML = `<span><strong>#${i + 1}</strong> ${esc(tb.name)}</span><span class="count-pill">${tb.jobs_count} vídeo(s)</span>`;
+          bList.appendChild(row);
+        });
+      }
+    } catch (_) {}
   }
 
   // ==================== ABA 2: CADASTRO DE MARCAS ====================

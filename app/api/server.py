@@ -24,9 +24,11 @@ from app.core.database import Database
 from app.core.log_manager import LogManager
 from app.core.server_browser import ServerBrowser
 from app.version import APP_NAME, APP_VERSION, ORGANIZATION, get_bundle_dir
+from app.vision.batch_queue import BatchQueueManager
 from app.vision.gemini_detector import GeminiBrandDetector
 from app.vision.hybrid_engine import HybridScanEngine
 from app.vision.local_detector import LocalBrandDetector
+from app.vision.report_pdf import build_executive_pdf
 from app.vision.template_exporter import TemplateExporter
 from app.vision.video_pipeline import probe_video_metadata
 
@@ -114,6 +116,19 @@ class PromoteRefRequest(BaseModel):
     brand_name: str
 
 
+class QueueAddRequest(BaseModel):
+    paths: List[str]
+    source_type: str = "local"
+
+
+class QueueStartRequest(BaseModel):
+    brand_ids: List[int]
+    engine_mode: str = "local"
+    speed_profile: str = "balanced"
+    auto_generate_templates: bool = True
+    export_yolo: bool = False
+
+
 class WebSocketHub:
     """Gerencia conexões WebSocket ativas e faz broadcast thread-safe a partir de workers."""
 
@@ -172,10 +187,18 @@ class AppContext:
             gemini_detector=self.gemini_detector,
             event_callback=self.ws_hub.broadcast_threadsafe,
         )
+        self.queue = BatchQueueManager(
+            engine=self.engine,
+            exporter=self.exporter,
+            db=self.db,
+            logger=self.logger,
+            event_callback=self.ws_hub.broadcast_threadsafe,
+        )
         # Encaminha logs em tempo real para WebSocket
         self.logger.add_listener(lambda entry: self.ws_hub.broadcast_threadsafe({"type": "log", "entry": entry}))
         # Handler opcional injetado pelo PyWebView para diálogos nativos do Windows
         self.native_file_picker = None
+        self.native_multi_file_picker = None
         self.native_folder_picker = None
 
 
@@ -722,9 +745,110 @@ def create_app(base_dir: Optional[Path] = None) -> FastAPI:
                 padding_pct=req.padding_pct,
                 save_full_frame=req.save_full_frame,
             )
+            ctx.db.increment_job_templates(snap.get("job_id", ""), int(result.get("total_saved", 0)))
             return {"ok": True, "result": result}
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    # --- Relatório Executivo PDF ---
+    @app.post("/api/scan/report-pdf")
+    def scan_report_pdf(sess: Dict[str, Any] = Depends(require_user)):
+        snap = ctx.engine.get_snapshot()
+        all_dets = ctx.engine.get_approved_detections(det_ids=[d["id"] for d in snap.get("detections") or []])
+        if not all_dets:
+            raise HTTPException(status_code=400, detail="Processe um vídeo com pelo menos 1 detecção antes de gerar o PDF.")
+        try:
+            pdf_bytes = build_executive_pdf(
+                video_meta=snap.get("video_meta") or {},
+                detections=all_dets,
+                engine_mode=snap.get("engine_mode") or "local",
+                progress=snap.get("progress") or {},
+                user=sess.get("full_name") or sess["username"],
+            )
+            vid_stem = Path(snap.get("video_meta", {}).get("name", "relatorio")).stem[:40]
+            ctx.logger.log(f"Relatório Executivo PDF gerado para '{vid_stem}'.", "SUCCESS", "REPORT", user=sess["username"])
+            return Response(
+                content=pdf_bytes,
+                media_type="application/pdf",
+                headers={"Content-Disposition": f'attachment; filename="Relatorio_Repucom_{vid_stem}.pdf"'},
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Erro ao gerar relatório PDF: {exc}")
+
+    # --- Dashboard Histórico & Custos Gemini ---
+    @app.get("/api/dashboard/summary")
+    def dashboard_summary(sess: Dict[str, Any] = Depends(require_user)):
+        summary = ctx.db.get_dashboard_summary()
+        batches = ctx.exporter.list_batches()
+        summary["batches_on_disk"] = len(batches)
+        summary["templates_on_disk"] = sum(b["count"] for b in batches)
+        return summary
+
+    # --- Fila em Lote (Batch Queue) ---
+    @app.get("/api/queue")
+    def queue_get(sess: Dict[str, Any] = Depends(require_user)):
+        return ctx.queue.get_snapshot()
+
+    @app.post("/api/queue/pick-local")
+    def queue_pick_local(sess: Dict[str, Any] = Depends(require_user)):
+        chosen: List[str] = []
+        if callable(ctx.native_multi_file_picker):
+            chosen = ctx.native_multi_file_picker() or []
+        else:
+            try:
+                import tkinter as tk
+                from tkinter import filedialog
+
+                root = tk.Tk()
+                root.withdraw()
+                root.attributes("-topmost", True)
+                files = filedialog.askopenfilenames(
+                    title="Selecionar Vídeos para a Fila em Lote",
+                    filetypes=[
+                        ("Vídeos", "*.mp4 *.mkv *.avi *.mov *.ts *.m4v *.wmv *.webm"),
+                        ("Todos os arquivos", "*.*"),
+                    ],
+                )
+                root.destroy()
+                chosen = list(files or [])
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=str(exc))
+        if not chosen:
+            return {"cancelled": True, "queue": ctx.queue.get_snapshot()}
+        res = ctx.queue.add_videos(chosen, source_type="local", user=sess["username"])
+        return {"cancelled": False, **res}
+
+    @app.post("/api/queue/add")
+    def queue_add(req: QueueAddRequest, sess: Dict[str, Any] = Depends(require_user)):
+        return ctx.queue.add_videos(req.paths, source_type=req.source_type, user=sess["username"])
+
+    @app.delete("/api/queue/{item_id}")
+    def queue_remove(item_id: str, sess: Dict[str, Any] = Depends(require_user)):
+        ctx.queue.remove_item(item_id)
+        return {"ok": True, "queue": ctx.queue.get_snapshot()}
+
+    @app.post("/api/queue/clear")
+    def queue_clear(sess: Dict[str, Any] = Depends(require_user)):
+        return {"ok": True, "queue": ctx.queue.clear_finished_or_all()}
+
+    @app.post("/api/queue/start")
+    def queue_start(req: QueueStartRequest, sess: Dict[str, Any] = Depends(require_user)):
+        try:
+            q = ctx.queue.start_queue(
+                brand_ids=req.brand_ids,
+                engine_mode=req.engine_mode,
+                speed_profile=req.speed_profile,
+                auto_generate_templates=req.auto_generate_templates,
+                export_yolo=req.export_yolo,
+                user=sess["username"],
+            )
+            return {"ok": True, "queue": q}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/queue/stop")
+    def queue_stop(sess: Dict[str, Any] = Depends(require_user)):
+        return {"ok": True, "queue": ctx.queue.stop_queue(user=sess["username"])}
 
     # --- Consulta de Templates ---
     @app.get("/api/templates/batches")

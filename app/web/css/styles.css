@@ -1026,3 +1026,253 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
   color: #67e8f9;
   font-weight: 600;
 }
+
+/* ==================== V1.1.0: HUD VAR, LASER, TARGET LOCK, LIVE STRIP, HEATMAP ==================== */
+.sound-btn { border: 1px solid var(--border) !important; background: rgba(7, 11, 20, 0.7) !important; color: #cbd5e1 !important; }
+.sound-btn.muted { opacity: 0.55; }
+
+.video-stage { transition: box-shadow 0.25s ease, border-color 0.25s ease; }
+.video-stage.target-flash {
+  box-shadow: inset 0 0 0 2px var(--flash-color, #06b6d4), 0 0 22px var(--flash-color, rgba(6, 182, 212, 0.45));
+  border-color: var(--flash-color, #06b6d4);
+}
+
+.var-scanner-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  overflow: hidden;
+}
+.var-corner {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-color: rgba(6, 182, 212, 0.85);
+  border-style: solid;
+  border-width: 0;
+}
+.var-corner.tl { top: 10px; left: 10px; border-top-width: 3px; border-left-width: 3px; border-top-left-radius: 4px; }
+.var-corner.tr { top: 10px; right: 10px; border-top-width: 3px; border-right-width: 3px; border-top-right-radius: 4px; }
+.var-corner.bl { bottom: 10px; left: 10px; border-bottom-width: 3px; border-left-width: 3px; border-bottom-left-radius: 4px; }
+.var-corner.br { bottom: 10px; right: 10px; border-bottom-width: 3px; border-right-width: 3px; border-bottom-right-radius: 4px; }
+
+.laser-scan-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 36px;
+  background: linear-gradient(180deg, transparent, rgba(6, 182, 212, 0.28) 70%, rgba(34, 211, 238, 0.9) 96%, transparent);
+  animation: laserSweep 2.6s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@keyframes laserSweep {
+  0% { transform: translateY(0%); }
+  100% { transform: translateY(820%); }
+}
+
+.target-lock-banner {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  background: rgba(7, 11, 20, 0.92);
+  border: 1.5px solid #06b6d4;
+  border-radius: 99px;
+  padding: 6px 13px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #f8fafc;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  animation: lockPop 0.25s ease-out;
+}
+@keyframes lockPop {
+  from { transform: translateY(-8px) scale(0.95); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.timeline-heatmap {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 6px;
+  height: 10px;
+  display: grid;
+  grid-template-columns: repeat(60, 1fr);
+  gap: 1px;
+  pointer-events: none;
+  border-radius: 99px;
+  overflow: hidden;
+  z-index: 1;
+}
+.hm-cell { background: transparent; border-radius: 2px; transition: background 0.2s; }
+
+/* Esteira Ao Vivo de Recortes (Live Strip) */
+.live-strip-wrap {
+  margin-top: 8px;
+  background: rgba(7, 11, 20, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.strip-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #67e8f9;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.live-strip-track {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  flex: 1;
+  padding-bottom: 2px;
+}
+.strip-chip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-left-width: 3px;
+  border-radius: 7px;
+  padding: 3px 7px 3px 4px;
+  cursor: pointer;
+  animation: stripIn 0.25s ease;
+}
+.strip-chip:hover { border-color: var(--primary); }
+.strip-chip img { width: 38px; height: 26px; object-fit: contain; background: #03060c; border-radius: 4px; }
+.strip-chip-txt { display: flex; flex-direction: column; line-height: 1.15; font-size: 10.5px; }
+.strip-chip-txt strong { color: #f8fafc; }
+.strip-chip-txt span { color: var(--text-muted); font-family: var(--font-mono); font-size: 9.5px; }
+@keyframes stripIn { from { transform: translateX(-14px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+/* Telemetria Ao Vivo */
+.telemetry-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: rgba(7, 11, 20, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 10px;
+}
+.tele-item strong { color: #e2e8f0; font-family: var(--font-mono); }
+
+/* Selo de Nitidez nos Recortes */
+.sharp-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+}
+.sharp-badge.high { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+.sharp-badge.medium { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+.sharp-badge.low { background: rgba(244, 63, 94, 0.18); color: #fda4af; }
+
+.generate-actions-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+
+/* Sub-abas em Templates & Histórico Dashboard */
+.subtab-bar { display: flex; gap: 6px; flex-shrink: 0; }
+.subtab-btn {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  padding: 7px 14px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.subtab-btn.active { background: rgba(6, 182, 212, 0.2); border-color: var(--primary); color: #67e8f9; }
+
+.history-dashboard { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; overflow-y: auto; }
+.kpi-row-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.kpi-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kpi-card span { font-size: 11px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; }
+.kpi-card strong { font-size: 22px; font-weight: 800; color: var(--text-main); }
+.kpi-card.green strong { color: #6ee7b7; }
+.kpi-card.accent { border-color: rgba(6, 182, 212, 0.45); background: rgba(6, 182, 212, 0.08); }
+.kpi-card.accent strong { color: #67e8f9; }
+
+.history-grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 14px; flex: 1; }
+.history-jobs-list, .top-brands-list, .queue-items-list { display: flex; flex-direction: column; gap: 8px; max-height: 55vh; overflow-y: auto; }
+.hist-job-row {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.hist-job-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.hist-job-meta strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-brand-bar {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+
+/* Inspetor Navegação & Atalhos */
+.insp-nav-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+.shortcuts-legend {
+  font-size: 11px;
+  color: var(--text-muted);
+  background: rgba(7, 11, 20, 0.65);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  line-height: 1.7;
+}
+.shortcuts-legend kbd {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #f8fafc;
+}
+
+/* Fila em Lote */
+.queue-row {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.queue-row.running { border-color: var(--primary); background: rgba(6, 182, 212, 0.1); }
+.queue-row.completed { border-color: rgba(16, 185, 129, 0.45); }
+@media (max-width: 1200px) {
+  .kpi-row-5 { grid-template-columns: repeat(2, 1fr); }
+  .history-grid { grid-template-columns: 1fr; }
+}

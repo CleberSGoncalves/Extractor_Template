@@ -45,6 +45,21 @@ def _hex_to_bgr(hex_color: str) -> Tuple[int, int, int]:
     return (b, g, r)
 
 
+def classify_sharpness(sharpness: float, is_proxy: bool = False) -> str:
+    """Classifica nitidez em 'high' (Nítido), 'medium' (Médio) ou 'low' (Borrado)."""
+    if is_proxy:
+        if sharpness >= 55.0:
+            return "high"
+        if sharpness >= 24.0:
+            return "medium"
+        return "low"
+    if sharpness >= 95.0:
+        return "high"
+    if sharpness >= 40.0:
+        return "medium"
+    return "low"
+
+
 def draw_detections_overlay(
     frame_bgr: np.ndarray, detections: List[Dict[str, Any]], scan_pct: float = 0.0
 ) -> np.ndarray:
@@ -123,6 +138,9 @@ class HybridScanEngine:
             "frames_analyzed": 0,
             "total_estimated_samples": 0,
             "eta_sec": 0,
+            "rate_fps": 0.0,
+            "scene_cuts_detected": 0,
+            "skipped_frames": 0,
             "brand_counts": {},
             "tokens_in": 0,
             "tokens_out": 0,
@@ -281,6 +299,9 @@ class HybridScanEngine:
                 "frames_analyzed": 0,
                 "total_estimated_samples": 0,
                 "eta_sec": 0,
+                "rate_fps": 0.0,
+                "scene_cuts_detected": 0,
+                "skipped_frames": 0,
                 "brand_counts": {b["name"]: 0 for b in brands},
                 "tokens_in": 0,
                 "tokens_out": 0,
@@ -469,6 +490,8 @@ class HybridScanEngine:
         gemini_queue: List[Tuple[int, float, np.ndarray, float]] = []
         gemini_frames_sent = 0
         analyzed_count = 0
+        scene_cuts_count = 0
+        skipped_count = 0
         last_preview_emit = 0.0
         target_reached = False
         cur_pos = start_frame_idx
@@ -573,6 +596,11 @@ class HybridScanEngine:
                     probe_idx += probe_step
                     continue
 
+                if is_scene_cut and not is_regular:
+                    scene_cuts_count += 1
+                    with self._lock:
+                        self._progress["scene_cuts_detected"] = scene_cuts_count
+
                 if is_regular:
                     next_regular_idx = probe_idx + step_frames
 
@@ -582,6 +610,9 @@ class HybridScanEngine:
                 # Deduplicação por cena/dHash (evita reprocessar frames congelados)
                 cur_hash = compute_dhash(frame_bgr)
                 if prev_dhash is not None and scene_delta < 0.22 and hamming_distance(cur_hash, prev_dhash) <= dedup_hash_thr:
+                    skipped_count += 1
+                    with self._lock:
+                        self._progress["skipped_frames"] = skipped_count
                     probe_idx += probe_step
                     pct = min(99.0, ((probe_idx - start_frame_idx) / float(span_frames)) * 100.0)
                     self._emit_progress_if_due(
@@ -593,6 +624,9 @@ class HybridScanEngine:
                 # Mede nitidez e pula frames extremamente borrados (exceto vídeo proxy 240p)
                 sharpness = compute_sharpness(frame_bgr)
                 if enable_blur and not video_meta.get("is_low_res_proxy") and sharpness < blur_thr:
+                    skipped_count += 1
+                    with self._lock:
+                        self._progress["skipped_frames"] = skipped_count
                     probe_idx += probe_step
                     continue
 
@@ -630,6 +664,14 @@ class HybridScanEngine:
                     if final_state == "completed"
                     else f"Varredura cancelada pelo usuário ({det_total} aparições mantidas)."
                 )
+                tok_in = int(self._progress.get("tokens_in", 0))
+                tok_out = int(self._progress.get("tokens_out", 0))
+                p_in = float(gem.get("price_input_per_1m_usd", 0.30))
+                p_out = float(gem.get("price_output_per_1m_usd", 2.50))
+                fx = float(gem.get("usd_to_brl", 5.80))
+                cost_usd = (tok_in / 1_000_000.0) * p_in + (tok_out / 1_000_000.0) * p_out
+                cost_brl = cost_usd * fx
+
                 self.db.save_job(
                     {
                         "id": self._job_id,
@@ -641,6 +683,10 @@ class HybridScanEngine:
                         "status": final_state,
                         "frames_analyzed": analyzed_count,
                         "detections_count": det_total,
+                        "estimated_cost_usd": round(cost_usd, 5),
+                        "estimated_cost_brl": round(cost_brl, 4),
+                        "tokens_in": tok_in,
+                        "tokens_out": tok_out,
                         "created_by": user,
                         "finished_at": datetime.now().isoformat(timespec="seconds"),
                     }
@@ -767,6 +813,7 @@ class HybridScanEngine:
                 "frame_height": fh,
                 "confidence": round(float(det["confidence"]), 1),
                 "sharpness": round(float(sharpness), 1),
+                "sharpness_label": classify_sharpness(sharpness, bool(self._video_meta.get("is_low_res_proxy"))),
                 "method": det.get("method", self._engine_mode),
                 "placement": det.get("placement", ""),
                 "matched_text": det.get("matched_text", ""),
@@ -821,6 +868,7 @@ class HybridScanEngine:
                     "current_time": format_timestamp(ts_sec),
                     "frames_analyzed": analyzed_count,
                     "eta_sec": eta_sec,
+                    "rate_fps": round(rate, 2),
                     "message": f"Varrendo {format_timestamp(ts_sec)} ({round(pct, 1)}%) • {len(self._detections)} detecções",
                 }
             )
