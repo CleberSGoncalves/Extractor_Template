@@ -1,0 +1,1543 @@
+/* Extractor Template — Frontend Desktop Controller (IBOPE Repucom) */
+(() => {
+  const STATE = {
+    token: localStorage.getItem("et_token") || "",
+    user: null,
+    geminiReady: false,
+    serverVerified: false,
+    serverVerifiedPath: "",
+    brands: [],
+    selectedBrandIds: new Set(),
+    loadedVideo: null, // {name, path, width, height, fps, duration_sec, ...}
+    loadedSourceType: "local",
+    selectedEngine: "local",
+    scanState: "idle",
+    detections: [],
+    ws: null,
+    batches: [],
+    activeBatchFolder: "",
+    activeTemplateItem: null,
+    inspectorDet: null,
+    inspectorImg: null,
+    inspectorDragBox: null,
+    serverSubpath: "",
+    viewMode: "player", // player | live
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) =>
+    String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  function toast(message, type = "info") {
+    const c = $("toast-container");
+    const el = document.createElement("div");
+    el.className = `toast ${type}`;
+    el.textContent = message;
+    c.appendChild(el);
+    setTimeout(() => el.remove(), 4200);
+  }
+
+  function formatTime(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+  }
+
+  async function api(path, options = {}) {
+    const headers = Object.assign({}, options.headers || {});
+    if (STATE.token) headers["Authorization"] = `Bearer ${STATE.token}`;
+    if (options.json !== undefined) {
+      headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(options.json);
+      delete options.json;
+    }
+    const resp = await fetch(path, { ...options, headers });
+    if (resp.status === 401 && !path.includes("/api/auth/login")) {
+      handleLogoutLocal();
+      throw new Error("Sessão expirada. Faça login novamente.");
+    }
+    const ct = resp.headers.get("content-type") || "";
+    const data = ct.includes("application/json") ? await resp.json() : await resp.text();
+    if (!resp.ok) {
+      throw new Error((data && data.detail) || (data && data.message) || `Erro HTTP ${resp.status}`);
+    }
+    return data;
+  }
+
+  function authUrl(url) {
+    const sep = url.includes("?") ? "&" : "?";
+    return `${url}${sep}token=${encodeURIComponent(STATE.token)}`;
+  }
+
+  // ==================== BOOT & AUTH ====================
+  async function init() {
+    bindEvents();
+    try {
+      const health = await fetch("/api/health").then((r) => r.json());
+      $("login-version-label").textContent = `v${health.version}`;
+      $("login-hw-label").textContent = health.hardware?.acceleration_label || "CPU Local";
+      $("topbar-hw-badge").textContent = health.hardware?.has_gpu_acceleration ? "⚡ GPU" : `💻 ${health.hardware?.cpu_cores_logical || 4}T CPU`;
+      $("topbar-hw-badge").title = `${health.hardware?.acceleration_label} • ${health.hardware?.ram_gb} GB RAM`;
+
+      const adBadge = $("login-ad-badge");
+      if (health.ad_status?.reachable) {
+        adBadge.className = "ad-status-pill online";
+        $("login-ad-text").textContent = `AD Grupo IBOPE online (${health.ad_status.server})`;
+      } else {
+        adBadge.className = "ad-status-pill offline";
+        $("login-ad-text").textContent = health.allow_local_fallback
+          ? "Fora da VPN IBOPE — Login local de contingência disponível"
+          : "Controlador AD grupoibope.corp inacessível";
+      }
+    } catch (_) {}
+
+    if (STATE.token) {
+      try {
+        const me = await api("/api/auth/me");
+        enterApp(me);
+        return;
+      } catch (_) {
+        STATE.token = "";
+        localStorage.removeItem("et_token");
+      }
+    }
+    showLoginView();
+  }
+
+  function showLoginView() {
+    $("login-view").classList.remove("hidden");
+    $("app-shell").classList.add("hidden");
+  }
+
+  function handleLogoutLocal() {
+    STATE.token = "";
+    STATE.user = null;
+    localStorage.removeItem("et_token");
+    if (STATE.ws) {
+      try { STATE.ws.close(); } catch (_) {}
+      STATE.ws = null;
+    }
+    showLoginView();
+  }
+
+  async function enterApp(meData) {
+    STATE.user = meData.user;
+    STATE.geminiReady = !!meData.gemini_ready;
+    STATE.serverVerified = !!meData.user?.server_verified;
+    STATE.serverVerifiedPath = meData.user?.server_verified_path || "";
+
+    $("login-view").classList.add("hidden");
+    $("app-shell").classList.remove("hidden");
+
+    const name = STATE.user.full_name || STATE.user.username;
+    $("user-display-name").textContent = name;
+    $("user-auth-type").textContent =
+      STATE.user.auth_type === "ldap" ? "AD grupoibope.corp" : "Conta Local (Admin)";
+    $("user-avatar").textContent = name.slice(0, 2).toUpperCase();
+
+    syncCapabilitiesUI();
+    connectWebSocket();
+    await Promise.all([loadBrands(), loadSettings(), loadLogs(), loadTemplatesBatches(), checkUpdaterStatus()]);
+  }
+
+  function syncCapabilitiesUI() {
+    // Servidor SMB
+    const btnSrv = $("btn-load-server");
+    if (STATE.serverVerified) {
+      btnSrv.disabled = false;
+      btnSrv.title = `Carregar vídeo de ${STATE.serverVerifiedPath}`;
+      btnSrv.innerHTML = "🌐 Carregar do Servidor ✓";
+    } else {
+      btnSrv.disabled = true;
+      btnSrv.title = "Configure e teste a permissão do servidor na aba Configurações";
+      btnSrv.innerHTML = "🌐 Carregar do Servidor 🔒";
+    }
+
+    // Gemini Vision & Híbrido
+    const engGem = $("eng-gemini");
+    const engHyb = $("eng-hybrid");
+    if (STATE.geminiReady) {
+      engGem.disabled = false;
+      engHyb.disabled = false;
+      engGem.title = "Gemini Vision validado e pronto para uso";
+      engHyb.title = "Modo Híbrido (Local + Gemini) pronto para uso";
+    } else {
+      engGem.disabled = true;
+      engHyb.disabled = true;
+      engGem.title = "Configure e teste a chave API do Gemini na aba Configurações";
+      engHyb.title = "Configure e teste a chave API do Gemini na aba Configurações";
+      if (STATE.selectedEngine !== "local") selectEngine("local");
+    }
+  }
+
+  // ==================== WEBSOCKET TEMPO REAL ====================
+  function connectWebSocket() {
+    if (STATE.ws) {
+      try { STATE.ws.close(); } catch (_) {}
+    }
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${proto}://${location.host}/ws/events?token=${encodeURIComponent(STATE.token)}`);
+    STATE.ws = ws;
+
+    ws.onopen = () => {
+      // Keep-alive ping
+      ws._ping = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) ws.send("ping");
+      }, 20000);
+    };
+
+    ws.onmessage = (evt) => {
+      try {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === "log") {
+          appendLogLine(msg.entry);
+        } else if (msg.type === "scan_progress") {
+          updateScanProgress(msg.progress, msg.preview);
+        } else if (msg.type === "detection_found") {
+          STATE.detections.push(msg.detection);
+          renderDetectionsList();
+          renderTimelineMarkers();
+        } else if (msg.type === "scan_status") {
+          updateScanStateUI(msg.state, msg.progress);
+        } else if (msg.type === "scan_complete") {
+          updateScanStateUI(msg.state, msg.progress);
+          toast(msg.progress?.message || "Varredura finalizada!", "success");
+          setViewMode("player");
+        } else if (msg.type === "scan_error") {
+          updateScanStateUI("error", msg.progress);
+          toast(msg.message || "Erro na varredura.", "error");
+        }
+      } catch (_) {}
+    };
+
+    ws.onclose = () => {
+      if (ws._ping) clearInterval(ws._ping);
+      if (STATE.token) {
+        setTimeout(() => {
+          if (STATE.token && (!STATE.ws || STATE.ws.readyState === WebSocket.CLOSED)) {
+            connectWebSocket();
+          }
+        }, 3000);
+      }
+    };
+  }
+
+  // ==================== EVENT BINDINGS ====================
+  function bindEvents() {
+    // Login
+    $("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = $("login-error");
+      errEl.classList.add("hidden");
+      const btn = $("login-submit-btn");
+      btn.disabled = true;
+      btn.textContent = "Autenticando...";
+      try {
+        const res = await api("/api/auth/login", {
+          method: "POST",
+          json: {
+            username: $("login-username").value.trim(),
+            password: $("login-password").value,
+          },
+        });
+        STATE.token = res.token;
+        localStorage.setItem("et_token", res.token);
+        toast(res.message, "success");
+        await enterApp({ user: res.user, gemini_ready: res.gemini_ready });
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Entrar no Extractor Template";
+      }
+    });
+
+    $("logout-btn").addEventListener("click", async () => {
+      try { await api("/api/auth/logout", { method: "POST" }); } catch (_) {}
+      handleLogoutLocal();
+    });
+
+    // Tabs
+    document.querySelectorAll(".nav-tab").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+
+    // Update pill
+    $("topbar-update-pill").addEventListener("click", () => switchTab("settings"));
+
+    // Modais fechar
+    document.querySelectorAll(".modal-close").forEach((btn) => {
+      btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden"));
+    });
+
+    // Aba 1: Origem vídeo
+    $("btn-load-local").addEventListener("click", pickLocalVideo);
+    $("fallback-video-file").addEventListener("change", uploadFallbackVideo);
+    $("btn-load-server").addEventListener("click", () => openServerBrowser(""));
+
+    // Aba 1: Marcas multi-select
+    $("process-brand-search").addEventListener("input", renderProcessBrandPicker);
+    $("btn-select-all-brands").addEventListener("click", () => {
+      STATE.brands.filter((b) => b.active).forEach((b) => STATE.selectedBrandIds.add(b.id));
+      renderProcessBrandPicker();
+    });
+    $("btn-clear-brands").addEventListener("click", () => {
+      STATE.selectedBrandIds.clear();
+      renderProcessBrandPicker();
+    });
+
+    // Aba 1: Motores
+    document.querySelectorAll(".engine-opt").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!btn.disabled) selectEngine(btn.dataset.engine);
+      });
+    });
+
+    // Aba 1: Controles varredura
+    $("btn-start-scan").addEventListener("click", onClickStartScan);
+    $("btn-pause-scan").addEventListener("click", async () => {
+      const r = await api("/api/scan/pause", { method: "POST" });
+      updateScanStateUI(r.scan.state, r.scan.progress);
+    });
+    $("btn-resume-scan").addEventListener("click", async () => {
+      const r = await api("/api/scan/resume", { method: "POST" });
+      updateScanStateUI(r.scan.state, r.scan.progress);
+    });
+    $("btn-cancel-scan").addEventListener("click", async () => {
+      const r = await api("/api/scan/cancel", { method: "POST" });
+      updateScanStateUI(r.scan.state, r.scan.progress);
+    });
+
+    // Player controles
+    $("mode-player-btn").addEventListener("click", () => setViewMode("player"));
+    $("mode-live-btn").addEventListener("click", () => setViewMode("live"));
+    bindPlayerControls();
+
+    // Detecções filtros & geração
+    $("det-filter-brand").addEventListener("change", renderDetectionsList);
+    $("det-filter-conf").addEventListener("input", () => {
+      $("det-filter-conf-val").textContent = `${$("det-filter-conf").value}%`;
+      renderDetectionsList();
+    });
+    $("btn-select-best").addEventListener("click", selectBestDetections);
+    $("btn-generate-templates").addEventListener("click", generateTemplatesNow);
+
+    // Modal Gemini Estimate
+    $("btn-est-use-local").addEventListener("click", () => {
+      $("modal-gemini-estimate").classList.add("hidden");
+      selectEngine("local");
+      executeStartScan("local");
+    });
+    $("btn-est-confirm").addEventListener("click", () => {
+      $("modal-gemini-estimate").classList.add("hidden");
+      executeStartScan(STATE.selectedEngine);
+    });
+
+    // Modal Frame Inspector
+    bindInspectorCanvas();
+    $("btn-insp-jump").addEventListener("click", () => {
+      if (!STATE.inspectorDet) return;
+      jumpVideoTo(STATE.inspectorDet.timestamp_sec);
+      $("modal-frame-inspector").classList.add("hidden");
+    });
+    $("btn-insp-save").addEventListener("click", saveInspectorAdjustment);
+
+    // Modal Server Browser
+    $("btn-srv-up").addEventListener("click", () => openServerBrowser($("btn-srv-up").dataset.parent || ""));
+    $("btn-srv-refresh").addEventListener("click", () => openServerBrowser(STATE.serverSubpath));
+    $("srv-browser-search").addEventListener("input", () => openServerBrowser(STATE.serverSubpath));
+
+    // Aba 2: Marcas
+    $("brand-create-form").addEventListener("submit", createBrandSubmit);
+    $("btn-brand-bulk").addEventListener("click", bulkCreateBrands);
+    $("brands-table-search").addEventListener("input", renderBrandsTab);
+
+    // Aba 3: Templates
+    $("btn-refresh-templates").addEventListener("click", loadTemplatesBatches);
+    $("tpl-filter-brand").addEventListener("change", loadTemplatesBatches);
+    $("tpl-search-input").addEventListener("input", loadTemplatesBatches);
+    $("btn-open-templates-root").addEventListener("click", () => openExplorerFolder("__root__"));
+    $("btn-batch-explorer").addEventListener("click", () => openExplorerFolder(STATE.activeBatchFolder));
+    $("btn-batch-zip").addEventListener("click", () => {
+      if (STATE.activeBatchFolder) {
+        window.open(authUrl(`/api/templates/batch/${encodeURIComponent(STATE.activeBatchFolder)}/zip`), "_blank");
+      }
+    });
+    $("btn-batch-delete").addEventListener("click", deleteActiveBatch);
+    $("btn-tpl-promote").addEventListener("click", promoteTemplateToRef);
+    $("btn-tpl-delete-item").addEventListener("click", deleteActiveTemplateItem);
+
+    // Aba 4: Logs
+    $("log-filter-level").addEventListener("change", loadLogs);
+    $("log-search-input").addEventListener("input", loadLogs);
+    $("btn-logs-export").addEventListener("click", () => window.open(authUrl("/api/logs/export"), "_blank"));
+    $("btn-logs-clear").addEventListener("click", async () => {
+      await api("/api/logs", { method: "DELETE" });
+      $("logs-console").innerHTML = "";
+    });
+
+    // Aba 5: Configurações
+    $("cfg-server-use-session").addEventListener("change", (e) => {
+      $("cfg-server-custom-creds").classList.toggle("hidden", e.target.checked);
+    });
+    $("btn-test-server").addEventListener("click", testServerPermission);
+    $("btn-test-gemini").addEventListener("click", testGeminiKey);
+    $("btn-save-settings").addEventListener("click", saveAllSettings);
+    $("btn-save-ldap").addEventListener("click", saveLdapConfig);
+    $("btn-test-ldap").addEventListener("click", testLdapConnection);
+    $("btn-check-update").addEventListener("click", checkUpdatesNow);
+    $("btn-apply-update").addEventListener("click", applyUpdateNow);
+  }
+
+  function switchTab(tabName) {
+    document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
+    document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+    if (tabName === "templates") loadTemplatesBatches();
+    if (tabName === "logs") loadLogs();
+  }
+
+  // ==================== PLAYER & OVERLAY ====================
+  function bindPlayerControls() {
+    const vid = $("main-video");
+    const seek = $("video-seek-bar");
+
+    $("btn-play-pause").addEventListener("click", () => {
+      if (vid.paused) vid.play();
+      else vid.pause();
+    });
+    vid.addEventListener("play", () => ($("btn-play-pause").textContent = "⏸ Pause"));
+    vid.addEventListener("pause", () => ($("btn-play-pause").textContent = "▶ Play"));
+
+    vid.addEventListener("loadedmetadata", () => {
+      seek.max = vid.duration || 100;
+      seek.disabled = false;
+      $("time-total").textContent = formatTime(vid.duration);
+      renderTimelineMarkers();
+    });
+
+    vid.addEventListener("timeupdate", () => {
+      seek.value = vid.currentTime;
+      $("time-current").textContent = formatTime(vid.currentTime);
+      drawPlayerOverlayAtTime(vid.currentTime);
+    });
+
+    seek.addEventListener("input", () => {
+      vid.currentTime = parseFloat(seek.value);
+      drawPlayerOverlayAtTime(vid.currentTime);
+    });
+
+    $("btn-step-back").addEventListener("click", () => {
+      vid.pause();
+      const fps = STATE.loadedVideo?.fps || 25;
+      vid.currentTime = Math.max(0, vid.currentTime - 1 / fps);
+    });
+    $("btn-step-fwd").addEventListener("click", () => {
+      vid.pause();
+      const fps = STATE.loadedVideo?.fps || 25;
+      vid.currentTime = Math.min(vid.duration || 99999, vid.currentTime + 1 / fps);
+    });
+    $("playback-speed").addEventListener("change", (e) => {
+      vid.playbackRate = parseFloat(e.target.value) || 1;
+    });
+  }
+
+  function setViewMode(mode) {
+    STATE.viewMode = mode;
+    $("mode-player-btn").classList.toggle("active", mode === "player");
+    $("mode-live-btn").classList.toggle("active", mode === "live");
+
+    const vid = $("main-video");
+    const ov = $("video-overlay-canvas");
+    const live = $("live-scan-preview");
+    const hud = $("live-scan-hud");
+    const empty = $("video-empty-state");
+
+    if (!STATE.loadedVideo && mode === "player") {
+      empty.classList.remove("hidden");
+      vid.classList.add("hidden");
+      ov.classList.add("hidden");
+      live.classList.add("hidden");
+      hud.classList.add("hidden");
+      return;
+    }
+
+    empty.classList.add("hidden");
+    if (mode === "live") {
+      vid.pause();
+      vid.classList.add("hidden");
+      ov.classList.add("hidden");
+      live.classList.remove("hidden");
+      hud.classList.toggle("hidden", STATE.scanState !== "running");
+    } else {
+      live.classList.add("hidden");
+      hud.classList.add("hidden");
+      vid.classList.remove("hidden");
+      ov.classList.remove("hidden");
+    }
+  }
+
+  function loadVideoIntoPlayer(meta, sourceType = "local") {
+    STATE.loadedVideo = meta;
+    STATE.loadedSourceType = sourceType;
+    const vid = $("main-video");
+    vid.src = authUrl(`/api/video/stream?path=${encodeURIComponent(meta.path)}`);
+    vid.load();
+
+    $("btn-play-pause").disabled = false;
+    $("btn-step-back").disabled = false;
+    $("btn-step-fwd").disabled = false;
+    $("time-total").textContent = meta.duration_formatted || formatTime(meta.duration_sec);
+
+    const proxyTag = meta.is_low_res_proxy ? " • ⚡ Auto-Upscale ativo" : "";
+    $("loaded-video-pill").innerHTML = `<strong>${esc(meta.name)}</strong> (${meta.width}×${meta.height} • ${meta.duration_formatted} • ${meta.size_mb} MB${proxyTag})`;
+    setViewMode("player");
+  }
+
+  function jumpVideoTo(sec) {
+    const vid = $("main-video");
+    if (!STATE.loadedVideo) return;
+    setViewMode("player");
+    vid.currentTime = Math.max(0, sec);
+    vid.pause();
+    drawPlayerOverlayAtTime(sec);
+  }
+
+  function drawPlayerOverlayAtTime(currentSec) {
+    const vid = $("main-video");
+    const canvas = $("video-overlay-canvas");
+    if (!vid.videoWidth || !vid.videoHeight) return;
+
+    const rect = vid.getBoundingClientRect();
+    if (canvas.width !== Math.round(rect.width) || canvas.height !== Math.round(rect.height)) {
+      canvas.width = Math.round(rect.width);
+      canvas.height = Math.round(rect.height);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Calcula letterbox real do object-fit: contain
+    const videoRatio = vid.videoWidth / vid.videoHeight;
+    const boxRatio = canvas.width / canvas.height;
+    let drawW, drawH, offX, offY;
+    if (videoRatio > boxRatio) {
+      drawW = canvas.width;
+      drawH = canvas.width / videoRatio;
+      offX = 0;
+      offY = (canvas.height - drawH) / 2;
+    } else {
+      drawH = canvas.height;
+      drawW = canvas.height * videoRatio;
+      offX = (canvas.width - drawW) / 2;
+      offY = 0;
+    }
+
+    const activeDets = STATE.detections.filter((d) => Math.abs(d.timestamp_sec - currentSec) <= 0.9);
+    activeDets.forEach((d) => {
+      const sx = drawW / (d.frame_width || vid.videoWidth);
+      const sy = drawH / (d.frame_height || vid.videoHeight);
+      const [x1, y1, x2, y2] = d.box;
+      const rx = offX + x1 * sx;
+      const ry = offY + y1 * sy;
+      const rw = (x2 - x1) * sx;
+      const rh = (y2 - y1) * sy;
+
+      ctx.strokeStyle = d.color || "#06B6D4";
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(rx, ry, rw, rh);
+
+      const label = `${d.brand_name} ${Math.round(d.confidence)}%`;
+      ctx.font = "bold 12px Segoe UI, sans-serif";
+      const tw = ctx.measureText(label).width + 10;
+      const ly = Math.max(20, ry);
+      ctx.fillStyle = d.color || "#06B6D4";
+      ctx.fillRect(rx, ly - 18, tw, 18);
+      ctx.fillStyle = "#04121d";
+      ctx.fillText(label, rx + 5, ly - 5);
+    });
+  }
+
+  function renderTimelineMarkers() {
+    const wrap = $("timeline-markers");
+    wrap.innerHTML = "";
+    const dur = STATE.loadedVideo?.duration_sec || $("main-video").duration || 0;
+    if (!dur) return;
+    STATE.detections.forEach((d) => {
+      const pct = Math.max(0, Math.min(100, (d.timestamp_sec / dur) * 100));
+      const m = document.createElement("div");
+      m.className = "tl-marker";
+      m.style.left = `${pct}%`;
+      m.style.background = d.color || "#06B6D4";
+      m.title = `${d.brand_name} (${Math.round(d.confidence)}%) em ${d.timestamp_formatted}`;
+      m.addEventListener("click", () => jumpVideoTo(d.timestamp_sec));
+      wrap.appendChild(m);
+    });
+  }
+
+  // ==================== VÍDEO LOCAL / SERVIDOR ====================
+  async function pickLocalVideo() {
+    try {
+      const res = await api("/api/video/pick-local", { method: "POST" });
+      if (!res.cancelled && res.video) {
+        loadVideoIntoPlayer(res.video, "local");
+        toast(`Vídeo carregado: ${res.video.name}`, "success");
+      }
+    } catch (_) {
+      $("fallback-video-file").click();
+    }
+  }
+
+  async function uploadFallbackVideo(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      toast("Carregando vídeo...", "info");
+      const res = await api("/api/video/upload", { method: "POST", body: fd });
+      if (res.video) {
+        loadVideoIntoPlayer(res.video, "local");
+        toast(`Vídeo carregado: ${res.video.name}`, "success");
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      e.target.value = "";
+    }
+  }
+
+  async function openServerBrowser(subpath) {
+    STATE.serverSubpath = subpath || "";
+    $("modal-server-browser").classList.remove("hidden");
+    const list = $("srv-browser-list");
+    list.innerHTML = '<div class="empty-list-msg">Carregando pasta do servidor...</div>';
+    try {
+      const q = encodeURIComponent($("srv-browser-search").value.trim());
+      const res = await api(`/api/server/browse?subpath=${encodeURIComponent(STATE.serverSubpath)}&search=${q}`);
+      $("srv-browser-path").textContent = res.current_rel ? `${res.root}\\${res.current_rel}` : res.root;
+      const upBtn = $("btn-srv-up");
+      upBtn.disabled = !res.can_go_up;
+      upBtn.dataset.parent = res.parent_rel || "";
+
+      list.innerHTML = "";
+      if (!res.folders.length && !res.videos.length) {
+        list.innerHTML = '<div class="empty-list-msg">Nenhuma pasta ou vídeo encontrado neste diretório.</div>';
+        return;
+      }
+
+      res.folders.forEach((f) => {
+        const row = document.createElement("div");
+        row.className = "srv-row";
+        row.innerHTML = `<div class="srv-row-left">📁 ${esc(f.name)}</div><div class="srv-row-meta">${esc(f.modified)}</div>`;
+        row.addEventListener("click", () => openServerBrowser(f.rel_path));
+        list.appendChild(row);
+      });
+
+      res.videos.forEach((v) => {
+        const row = document.createElement("div");
+        row.className = "srv-row";
+        row.innerHTML = `<div class="srv-row-left">🎬 ${esc(v.name)}</div><div class="srv-row-meta">${v.size_mb} MB • ${esc(v.modified)}</div>`;
+        row.addEventListener("click", async () => {
+          try {
+            const inspected = await api("/api/video/inspect", {
+              method: "POST",
+              json: { path: v.full_path, source_type: "server" },
+            });
+            loadVideoIntoPlayer(inspected.video, "server");
+            $("modal-server-browser").classList.add("hidden");
+            toast(`Vídeo do servidor carregado: ${v.name}`, "success");
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+        list.appendChild(row);
+      });
+    } catch (err) {
+      list.innerHTML = `<div class="inline-alert error">${esc(err.message)}</div>`;
+    }
+  }
+
+  // ==================== MOTOR & VARREDURA ====================
+  function selectEngine(mode) {
+    STATE.selectedEngine = mode;
+    document.querySelectorAll(".engine-opt").forEach((b) => b.classList.toggle("active", b.dataset.engine === mode));
+  }
+
+  async function onClickStartScan() {
+    if (!STATE.loadedVideo) {
+      toast("Carregue um vídeo antes de iniciar a varredura.", "warning");
+      return;
+    }
+    if (STATE.selectedBrandIds.size === 0) {
+      toast("Selecione pelo menos uma marca para localizar.", "warning");
+      return;
+    }
+
+    // Se for Gemini ou Híbrido, exibe modal obrigatório de estimativa de custo + vantagens!
+    if (STATE.selectedEngine === "gemini" || STATE.selectedEngine === "hybrid") {
+      try {
+        const est = await api("/api/scan/estimate", {
+          method: "POST",
+          json: {
+            duration_sec: STATE.loadedVideo.duration_sec || 60,
+            brands_count: STATE.selectedBrandIds.size,
+            engine_mode: STATE.selectedEngine,
+          },
+        });
+        $("est-cost-usd").textContent = `$${est.estimated_cost_usd.toFixed(4)}`;
+        $("est-cost-brl").textContent = `R$ ${est.estimated_cost_brl.toFixed(2).replace(".", ",")}`;
+        $("est-frames").textContent = est.estimated_frames_sent;
+        $("est-model").textContent = est.model;
+        $("est-calls").textContent = est.estimated_api_calls;
+        $("est-tokens").textContent = `${(est.estimated_input_tokens + est.estimated_output_tokens).toLocaleString("pt-BR")}`;
+        $("est-note").textContent = est.note;
+        $("est-advantages-list").innerHTML = est.advantages.map((a) => `<li>${esc(a)}</li>`).join("");
+        $("modal-gemini-estimate").classList.remove("hidden");
+        return;
+      } catch (err) {
+        toast(err.message, "error");
+        return;
+      }
+    }
+
+    await executeStartScan("local");
+  }
+
+  async function executeStartScan(engineMode) {
+    STATE.detections = [];
+    renderDetectionsList();
+    renderTimelineMarkers();
+    setViewMode("live");
+
+    try {
+      const res = await api("/api/scan/start", {
+        method: "POST",
+        json: {
+          video_path: STATE.loadedVideo.path,
+          source_type: STATE.loadedSourceType,
+          brand_ids: Array.from(STATE.selectedBrandIds),
+          engine_mode: engineMode,
+        },
+      });
+      updateScanStateUI(res.scan.state, res.scan.progress);
+      toast(`Varredura iniciada (${engineMode.toUpperCase()})!`, "info");
+    } catch (err) {
+      toast(err.message, "error");
+      setViewMode("player");
+    }
+  }
+
+  function updateScanProgress(progress, previewB64) {
+    if (previewB64) {
+      $("live-scan-preview").src = previewB64;
+    }
+    $("scan-progress-fill").style.width = `${progress.percent || 0}%`;
+    $("scan-progress-msg").textContent = progress.message || "";
+    const etaTxt = progress.eta_sec > 0 ? formatTime(progress.eta_sec) : "--";
+    $("scan-progress-stats").textContent = `${progress.percent || 0}% • ${progress.current_time || "00:00"} • ETA ${etaTxt}`;
+    $("live-hud-text").textContent = `VARRENDO ${progress.current_time || "00:00"} (${progress.percent || 0}%)`;
+
+    const counts = progress.brand_counts || {};
+    $("scan-brand-counters").innerHTML = Object.entries(counts)
+      .map(([name, cnt]) => `<span class="brand-counter-pill">${esc(name)}: <strong>${cnt}</strong></span>`)
+      .join("");
+  }
+
+  function updateScanStateUI(state, progress) {
+    STATE.scanState = state;
+    const badge = $("scan-state-badge");
+    badge.className = `status-badge ${state}`;
+    const labels = {
+      idle: "Aguardando",
+      running: "Varrendo...",
+      paused: "Pausado",
+      completed: "Concluído",
+      cancelled: "Cancelado",
+      error: "Erro",
+    };
+    badge.textContent = labels[state] || state;
+
+    $("btn-start-scan").classList.toggle("hidden", state === "running" || state === "paused");
+    $("btn-pause-scan").classList.toggle("hidden", state !== "running");
+    $("btn-resume-scan").classList.toggle("hidden", state !== "paused");
+    $("btn-cancel-scan").classList.toggle("hidden", state !== "running" && state !== "paused");
+    $("live-scan-hud").classList.toggle("hidden", !(state === "running" && STATE.viewMode === "live"));
+
+    if (progress) updateScanProgress(progress, null);
+  }
+
+  // ==================== DETECÇÕES & INSPETOR ====================
+  function renderDetectionsList() {
+    const list = $("detections-list");
+    const brandFilter = $("det-filter-brand").value;
+    const minConf = parseFloat($("det-filter-conf").value || "0");
+
+    // Atualiza opções de filtro por marca encontradas
+    const seenBrands = [...new Set(STATE.detections.map((d) => d.brand_name))];
+    const sel = $("det-filter-brand");
+    const prevVal = sel.value;
+    sel.innerHTML =
+      '<option value="all">Todas as marcas</option>' +
+      seenBrands.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join("");
+    if (seenBrands.includes(prevVal)) sel.value = prevVal;
+
+    const filtered = STATE.detections.filter((d) => {
+      if (brandFilter !== "all" && d.brand_name !== brandFilter) return false;
+      if (d.confidence < minConf) return false;
+      return true;
+    });
+
+    const approvedTotal = STATE.detections.filter((d) => d.approved).length;
+    $("detections-count-badge").textContent = STATE.detections.length;
+    $("approved-count").textContent = approvedTotal;
+    $("btn-generate-templates").disabled = approvedTotal === 0;
+    $("btn-select-best").disabled = STATE.detections.length === 0;
+
+    if (!filtered.length) {
+      list.innerHTML =
+        '<div class="empty-list-msg">Nenhuma detecção correspondente aos filtros atuais.</div>';
+      return;
+    }
+
+    list.innerHTML = "";
+    filtered.forEach((d) => {
+      const card = document.createElement("div");
+      card.className = `det-card ${d.approved ? "" : "unapproved"}`;
+      const confCls = d.confidence >= 75 ? "" : "med";
+      card.innerHTML = `
+        <input type="checkbox" class="det-chk" ${d.approved ? "checked" : ""} />
+        <img class="det-thumb" src="${authUrl(d.thumb_url)}&v=${d.manually_adjusted ? Date.now() : 1}" alt="${esc(d.brand_name)}" />
+        <div class="det-info">
+          <div class="det-title-row">
+            <span class="det-brand-badge" style="background:${esc(d.color)}">${esc(d.brand_name)}</span>
+            <span class="det-time">${esc(d.timestamp_formatted)}</span>
+          </div>
+          <div class="det-conf-bar">
+            <span>Confiança:</span>
+            <span class="conf-pill ${confCls}">${Math.round(d.confidence)}%</span>
+            <span>• ${d.manually_adjusted ? "✂️ Ajustado" : esc(d.method)}</span>
+          </div>
+          <div class="det-method">${esc(d.matched_text || d.placement || "")}</div>
+        </div>
+        <button class="btn btn-ghost btn-xs det-open-btn">🔍 Ver</button>
+      `;
+
+      card.querySelector(".det-chk").addEventListener("change", async (e) => {
+        d.approved = e.target.checked;
+        await api(`/api/scan/detection/${d.id}`, { method: "PATCH", json: { approved: d.approved } });
+        renderDetectionsList();
+      });
+      card.querySelector(".det-thumb").addEventListener("click", () => openFrameInspector(d));
+      card.querySelector(".det-open-btn").addEventListener("click", () => openFrameInspector(d));
+      list.appendChild(card);
+    });
+  }
+
+  async function selectBestDetections() {
+    try {
+      const minConf = parseFloat($("det-filter-conf").value || "0");
+      const res = await api("/api/scan/select-best", {
+        method: "POST",
+        json: { max_per_brand: 12, min_confidence: minConf },
+      });
+      STATE.detections = res.detections;
+      renderDetectionsList();
+      toast(`${res.selected_count} melhores frames selecionados automaticamente!`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function generateTemplatesNow() {
+    const approvedIds = STATE.detections.filter((d) => d.approved).map((d) => d.id);
+    if (!approvedIds.length) return;
+    const btn = $("btn-generate-templates");
+    btn.disabled = true;
+    try {
+      const res = await api("/api/scan/generate-templates", {
+        method: "POST",
+        json: {
+          detection_ids: approvedIds,
+          export_yolo: $("chk-export-yolo").checked,
+        },
+      });
+      const folders = res.result.batches.map((b) => b.folder_name).join(", ");
+      toast(`✅ ${res.result.total_saved} template(s) gerados em: ${folders}`, "success");
+      await loadTemplatesBatches();
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // Inspetor de Frame + Ajuste Manual de Bounding Box
+  function openFrameInspector(det) {
+    STATE.inspectorDet = det;
+    STATE.inspectorDragBox = [...det.box];
+    $("insp-title").textContent = `Frame ${det.timestamp_formatted} — ${det.brand_name}`;
+    $("insp-subtitle").textContent = `Resolução: ${det.frame_width}×${det.frame_height} • ${det.matched_text || ""}`;
+    $("insp-brand").textContent = det.brand_name;
+    $("insp-conf").textContent = `${det.confidence}%`;
+    $("insp-time").textContent = det.timestamp_formatted;
+    $("insp-method").textContent = det.method;
+    $("insp-box").textContent = `[${det.box.join(", ")}]`;
+    $("insp-approved-chk").checked = !!det.approved;
+
+    const img = new Image();
+    img.onload = () => {
+      STATE.inspectorImg = img;
+      drawInspectorCanvas();
+    };
+    img.src = authUrl(det.frame_url);
+    $("modal-frame-inspector").classList.remove("hidden");
+  }
+
+  function drawInspectorCanvas() {
+    const canvas = $("inspector-canvas");
+    const img = STATE.inspectorImg;
+    const det = STATE.inspectorDet;
+    if (!img || !det) return;
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+
+    const [x1, y1, x2, y2] = STATE.inspectorDragBox || det.box;
+    ctx.strokeStyle = det.color || "#06B6D4";
+    ctx.lineWidth = Math.max(2, Math.round(canvas.width / 220));
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.fillStyle = "rgba(6, 182, 212, 0.14)";
+    ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+    $("insp-box").textContent = `[${[x1, y1, x2, y2].map(Math.round).join(", ")}]`;
+  }
+
+  function bindInspectorCanvas() {
+    const canvas = $("inspector-canvas");
+    let dragging = false;
+    let startX = 0, startY = 0;
+
+    const toImgCoords = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return [
+        Math.round(((e.clientX - r.left) / r.width) * canvas.width),
+        Math.round(((e.clientY - r.top) / r.height) * canvas.height),
+      ];
+    };
+
+    canvas.addEventListener("mousedown", (e) => {
+      if (!STATE.inspectorImg) return;
+      dragging = true;
+      [startX, startY] = toImgCoords(e);
+    });
+    canvas.addEventListener("mousemove", (e) => {
+      if (!dragging) return;
+      const [cx, cy] = toImgCoords(e);
+      STATE.inspectorDragBox = [Math.min(startX, cx), Math.min(startY, cy), Math.max(startX, cx), Math.max(startY, cy)];
+      drawInspectorCanvas();
+    });
+    window.addEventListener("mouseup", () => { dragging = false; });
+  }
+
+  async function saveInspectorAdjustment() {
+    const det = STATE.inspectorDet;
+    if (!det) return;
+    try {
+      const res = await api(`/api/scan/detection/${det.id}`, {
+        method: "PATCH",
+        json: {
+          approved: $("insp-approved-chk").checked,
+          box: STATE.inspectorDragBox.map((n) => Math.round(n)),
+        },
+      });
+      const idx = STATE.detections.findIndex((x) => x.id === det.id);
+      if (idx >= 0) STATE.detections[idx] = res.detection;
+      renderDetectionsList();
+      $("modal-frame-inspector").classList.add("hidden");
+      toast("Ajuste do frame salvo com sucesso!", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  // ==================== ABA 2: CADASTRO DE MARCAS ====================
+  async function loadBrands() {
+    try {
+      const res = await api("/api/brands");
+      STATE.brands = res.brands || [];
+      renderBrandsTab();
+      renderProcessBrandPicker();
+      populateTemplateBrandFilter();
+    } catch (_) {}
+  }
+
+  function renderProcessBrandPicker() {
+    const q = ($("process-brand-search").value || "").trim().toLowerCase();
+    const chipsWrap = $("selected-brands-chips");
+    const availWrap = $("available-brands-pills");
+
+    const selected = STATE.brands.filter((b) => STATE.selectedBrandIds.has(b.id));
+    if (!selected.length) {
+      chipsWrap.innerHTML = '<span class="placeholder-txt">Selecione 1 ou mais marcas abaixo...</span>';
+    } else {
+      chipsWrap.innerHTML = "";
+      selected.forEach((b) => {
+        const chip = document.createElement("span");
+        chip.className = "brand-chip";
+        chip.style.background = b.color;
+        chip.innerHTML = `${esc(b.name)} <button title="Remover">×</button>`;
+        chip.querySelector("button").addEventListener("click", () => {
+          STATE.selectedBrandIds.delete(b.id);
+          renderProcessBrandPicker();
+        });
+        chipsWrap.appendChild(chip);
+      });
+    }
+
+    const activeBrands = STATE.brands.filter((b) => b.active && (!q || b.name.toLowerCase().includes(q)));
+    availWrap.innerHTML = "";
+    if (!activeBrands.length) {
+      availWrap.innerHTML = '<span class="muted small">Cadastre marcas na aba "Cadastro de Marcas".</span>';
+      return;
+    }
+    activeBrands.forEach((b) => {
+      const pill = document.createElement("button");
+      pill.type = "button";
+      pill.className = `brand-pick-pill ${STATE.selectedBrandIds.has(b.id) ? "selected" : ""}`;
+      pill.innerHTML = `<span class="color-dot" style="background:${esc(b.color)}"></span>${esc(b.name)}`;
+      pill.addEventListener("click", () => {
+        if (STATE.selectedBrandIds.has(b.id)) STATE.selectedBrandIds.delete(b.id);
+        else STATE.selectedBrandIds.add(b.id);
+        renderProcessBrandPicker();
+      });
+      availWrap.appendChild(pill);
+    });
+  }
+
+  function renderBrandsTab() {
+    const q = ($("brands-table-search").value || "").trim().toLowerCase();
+    const list = STATE.brands.filter((b) => !q || b.name.toLowerCase().includes(q));
+    $("brands-total-count").textContent = STATE.brands.length;
+    const container = $("brands-list-container");
+    container.innerHTML = "";
+
+    if (!list.length) {
+      container.innerHTML = '<div class="empty-list-msg">Nenhuma marca cadastrada ainda. Adicione a primeira ao lado!</div>';
+      return;
+    }
+
+    list.forEach((b) => {
+      const card = document.createElement("div");
+      card.className = "brand-item-card";
+      const aliasesTxt = b.aliases?.length ? b.aliases.join(", ") : "Sem aliases";
+      const refsHtml = (b.reference_images || [])
+        .map((r) => `<img class="brand-ref-thumb" src="${authUrl(`/api/brand-refs/${encodeURIComponent(r)}`)}" title="Logo de referência" />`)
+        .join("");
+
+      card.innerHTML = `
+        <div class="brand-item-top">
+          <div class="brand-item-name">
+            <span class="color-dot" style="background:${esc(b.color)};width:11px;height:11px;"></span>
+            <span>${esc(b.name)}</span>
+          </div>
+          <span class="count-pill" title="Templates gerados">${b.templates_count || 0} tpl</span>
+        </div>
+        <div class="muted small">Aliases: ${esc(aliasesTxt)}</div>
+        ${refsHtml ? `<div class="brand-refs-strip">${refsHtml}</div>` : ""}
+        <div class="btn-row">
+          <label class="btn btn-ghost btn-xs" style="cursor:pointer;">
+            📷 + Logo Ref
+            <input type="file" accept="image/*" class="hidden brand-ref-input" />
+          </label>
+          <button class="btn btn-ghost btn-xs btn-edit-brand">✏️ Editar</button>
+          <button class="btn btn-danger btn-xs btn-del-brand">🗑️</button>
+        </div>
+      `;
+
+      card.querySelector(".brand-ref-input").addEventListener("change", async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        const fd = new FormData();
+        fd.append("file", f);
+        try {
+          await api(`/api/brands/${b.id}/reference`, { method: "POST", body: fd });
+          toast(`Logo de referência adicionado a ${b.name}!`, "success");
+          await loadBrands();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+
+      card.querySelector(".btn-edit-brand").addEventListener("click", async () => {
+        const newName = prompt("Editar nome da marca:", b.name);
+        if (!newName || !newName.trim()) return;
+        const newAliases = prompt("Aliases separados por vírgula:", (b.aliases || []).join(", "));
+        const aliasesArr = (newAliases || "").split(",").map((s) => s.trim()).filter(Boolean);
+        try {
+          await api(`/api/brands/${b.id}`, { method: "PUT", json: { name: newName.trim(), aliases: aliasesArr } });
+          toast("Marca atualizada!", "success");
+          await loadBrands();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+
+      card.querySelector(".btn-del-brand").addEventListener("click", async () => {
+        if (!confirm(`Excluir a marca "${b.name}"?`)) return;
+        try {
+          await api(`/api/brands/${b.id}`, { method: "DELETE" });
+          STATE.selectedBrandIds.delete(b.id);
+          toast(`Marca "${b.name}" removida.`, "info");
+          await loadBrands();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+
+      container.appendChild(card);
+    });
+  }
+
+  async function createBrandSubmit(e) {
+    e.preventDefault();
+    const name = $("brand-name-input").value.trim();
+    const aliases = ($("brand-aliases-input").value || "").split(",").map((s) => s.trim()).filter(Boolean);
+    const color = $("brand-color-input").value;
+    try {
+      await api("/api/brands", { method: "POST", json: { name, aliases, color } });
+      $("brand-name-input").value = "";
+      $("brand-aliases-input").value = "";
+      toast(`Marca "${name}" cadastrada!`, "success");
+      await loadBrands();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function bulkCreateBrands() {
+    const raw = $("brand-bulk-textarea").value || "";
+    const names = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (!names.length) return;
+    try {
+      const res = await api("/api/brands/bulk", { method: "POST", json: { names } });
+      $("brand-bulk-textarea").value = "";
+      toast(`${res.created.length} marca(s) importada(s)!`, "success");
+      await loadBrands();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  // ==================== ABA 3: CONSULTA DE TEMPLATES ====================
+  function populateTemplateBrandFilter() {
+    const sel = $("tpl-filter-brand");
+    const cur = sel.value;
+    const names = [...new Set(STATE.brands.map((b) => b.name))];
+    sel.innerHTML =
+      '<option value="all">Todas as marcas</option>' +
+      names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+    if (names.includes(cur)) sel.value = cur;
+  }
+
+  async function loadTemplatesBatches() {
+    try {
+      const brand = encodeURIComponent($("tpl-filter-brand").value || "all");
+      const search = encodeURIComponent($("tpl-search-input").value.trim());
+      const res = await api(`/api/templates/batches?brand=${brand}&search=${search}`);
+      STATE.batches = res.batches || [];
+      renderBatchesSidebar();
+    } catch (_) {}
+  }
+
+  function renderBatchesSidebar() {
+    const list = $("batches-list");
+    list.innerHTML = "";
+    if (!STATE.batches.length) {
+      list.innerHTML = '<div class="empty-list-msg">Nenhuma pasta de templates criada ainda.</div>';
+      $("selected-batch-title").textContent = "Nenhum template encontrado";
+      $("batch-actions").classList.add("hidden");
+      $("templates-gallery").innerHTML = '<div class="empty-list-msg">Processe um vídeo e clique em "Gerar Templates" para começar.</div>';
+      return;
+    }
+
+    if (!STATE.activeBatchFolder || !STATE.batches.some((b) => b.folder_name === STATE.activeBatchFolder)) {
+      STATE.activeBatchFolder = STATE.batches[0].folder_name;
+    }
+
+    STATE.batches.forEach((b) => {
+      const row = document.createElement("div");
+      row.className = `batch-row ${b.folder_name === STATE.activeBatchFolder ? "active" : ""}`;
+      row.innerHTML = `
+        <div class="batch-row-top">
+          <span>📁 ${esc(b.folder_name)}</span>
+          <span class="count-pill">${b.count}</span>
+        </div>
+        <div class="batch-row-sub">${esc(b.brand_name)} • ${esc(b.date)} ${b.has_yolo ? "• 🎯 YOLO" : ""}</div>
+      `;
+      row.addEventListener("click", () => {
+        STATE.activeBatchFolder = b.folder_name;
+        renderBatchesSidebar();
+      });
+      list.appendChild(row);
+    });
+
+    renderActiveBatchGallery();
+  }
+
+  function renderActiveBatchGallery() {
+    const batch = STATE.batches.find((b) => b.folder_name === STATE.activeBatchFolder);
+    if (!batch) return;
+    $("selected-batch-title").textContent = `📁 ${batch.folder_name} (${batch.count} recortes)`;
+    $("selected-batch-meta").textContent = `Marca: ${batch.brand_name} • Origem: ${batch.video_name || "N/A"} • Motor: ${batch.engine_mode} • Por: ${batch.created_by || "sistema"}`;
+    $("batch-actions").classList.remove("hidden");
+
+    const gal = $("templates-gallery");
+    gal.innerHTML = "";
+    if (!batch.items.length) {
+      gal.innerHTML = '<div class="empty-list-msg">Pasta vazia.</div>';
+      return;
+    }
+    batch.items.forEach((it) => {
+      const card = document.createElement("div");
+      card.className = "tpl-card";
+      const imgUrl = authUrl(`/api/templates/file/${encodeURIComponent(batch.folder_name)}/${encodeURIComponent(it.filename)}`);
+      card.innerHTML = `
+        <img src="${imgUrl}" alt="${esc(it.filename)}" loading="lazy" />
+        <div class="tpl-card-meta">
+          <strong>${esc(it.brand_name)} • ${it.confidence || 0}%</strong>
+          <span class="muted">${esc(it.timestamp_formatted || "--:--")} • ${it.crop_width || "?"}×${it.crop_height || "?"}</span>
+        </div>
+      `;
+      card.addEventListener("click", () => openTemplateViewer(batch.folder_name, it));
+      gal.appendChild(card);
+    });
+  }
+
+  function openTemplateViewer(folderName, item) {
+    STATE.activeTemplateItem = { folderName, item };
+    $("tpl-view-title").textContent = `${item.brand_name} — ${item.filename}`;
+    $("tpl-view-meta").textContent = `Confiança: ${item.confidence}% • Timestamp: ${item.timestamp_formatted} • Vídeo: ${item.video_name || "-"}`;
+    $("tpl-view-crop").src = authUrl(`/api/templates/file/${encodeURIComponent(folderName)}/${encodeURIComponent(item.filename)}`);
+    if (item.frame_rel) {
+      $("tpl-view-frame").src = authUrl(`/api/templates/file/${encodeURIComponent(folderName)}/${item.frame_rel}`);
+    } else {
+      $("tpl-view-frame").src = $("tpl-view-crop").src;
+    }
+    $("modal-template-view").classList.remove("hidden");
+  }
+
+  async function openExplorerFolder(folderName) {
+    try {
+      await api(`/api/templates/batch/${encodeURIComponent(folderName)}/open-explorer`, { method: "POST" });
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function promoteTemplateToRef() {
+    if (!STATE.activeTemplateItem) return;
+    const { folderName, item } = STATE.activeTemplateItem;
+    try {
+      await api("/api/templates/promote-ref", {
+        method: "POST",
+        json: { folder_name: folderName, filename: item.filename, brand_name: item.brand_name },
+      });
+      toast("Recorte promovido a Logo de Referência da marca!", "success");
+      await loadBrands();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function deleteActiveTemplateItem() {
+    if (!STATE.activeTemplateItem) return;
+    const { folderName, item } = STATE.activeTemplateItem;
+    if (!confirm(`Excluir o template "${item.filename}"?`)) return;
+    try {
+      await api(`/api/templates/item/${encodeURIComponent(folderName)}/${encodeURIComponent(item.filename)}`, { method: "DELETE" });
+      $("modal-template-view").classList.add("hidden");
+      toast("Template removido.", "info");
+      await loadTemplatesBatches();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function deleteActiveBatch() {
+    if (!STATE.activeBatchFolder) return;
+    if (!confirm(`Excluir toda a pasta "${STATE.activeBatchFolder}" e seus recortes?`)) return;
+    try {
+      await api(`/api/templates/batch/${encodeURIComponent(STATE.activeBatchFolder)}`, { method: "DELETE" });
+      STATE.activeBatchFolder = "";
+      toast("Lote de templates excluído.", "info");
+      await loadTemplatesBatches();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  // ==================== ABA 4: LOGS ====================
+  async function loadLogs() {
+    try {
+      const level = $("log-filter-level").value || "ALL";
+      const search = encodeURIComponent($("log-search-input").value.trim());
+      const res = await api(`/api/logs?limit=400&level=${level}&search=${search}`);
+      const box = $("logs-console");
+      box.innerHTML = "";
+      (res.logs || []).forEach((e) => appendLogLine(e, false));
+      if ($("log-autoscroll").checked) box.scrollTop = box.scrollHeight;
+    } catch (_) {}
+  }
+
+  function appendLogLine(entry, checkFilter = true) {
+    if (checkFilter) {
+      const lvl = $("log-filter-level").value;
+      const q = ($("log-search-input").value || "").trim().toLowerCase();
+      if (lvl !== "ALL" && entry.level !== lvl) return;
+      if (q && !entry.message.toLowerCase().includes(q) && !entry.module.toLowerCase().includes(q)) return;
+    }
+    const box = $("logs-console");
+    const row = document.createElement("div");
+    row.className = "log-line";
+    row.innerHTML = `
+      <span class="log-ts">${esc(entry.timestamp)}</span>
+      <span class="log-lvl ${esc(entry.level)}">[${esc(entry.level)}]</span>
+      <span class="log-mod">${esc(entry.module)}</span>
+      <span class="log-msg">${esc(entry.message)} <span class="muted">(${esc(entry.user)})</span></span>
+    `;
+    box.appendChild(row);
+    if ($("log-autoscroll").checked) box.scrollTop = box.scrollHeight;
+  }
+
+  // ==================== ABA 5: CONFIGURAÇÕES & UPDATER ====================
+  async function loadSettings() {
+    try {
+      const [sRes, ldapRes] = await Promise.all([api("/api/settings"), api("/api/ldap/config")]);
+      const s = sRes.settings;
+      STATE.geminiReady = !!sRes.gemini_ready;
+      STATE.serverVerified = !!sRes.server_verified;
+      STATE.serverVerifiedPath = sRes.server_verified_path || "";
+
+      // Servidor
+      $("cfg-server-path").value = s.server?.path || "";
+      $("cfg-server-use-session").checked = s.server?.use_session_credentials !== false;
+      $("cfg-server-custom-creds").classList.toggle("hidden", $("cfg-server-use-session").checked);
+      $("cfg-server-user").value = s.server?.custom_username || "";
+
+      // Gemini
+      $("cfg-gemini-key").value = s.gemini?.api_key_masked || "";
+      $("cfg-gemini-model").value = s.gemini?.model || "gemini-2.5-flash";
+      $("cfg-gemini-max-frames").value = s.gemini?.max_frames_per_run || 180;
+      $("cfg-price-in").value = s.gemini?.price_input_per_1m_usd ?? 0.3;
+      $("cfg-price-out").value = s.gemini?.price_output_per_1m_usd ?? 2.5;
+      $("cfg-usd-brl").value = s.gemini?.usd_to_brl ?? 5.8;
+
+      if (STATE.geminiReady) {
+        showAlert("gemini-test-result", `✅ Chave Gemini validada (${s.gemini?.api_key_validated_at || "OK"}). Modo IA habilitado na Tela Principal.`, "success");
+      }
+
+      // Processamento
+      $("cfg-sample-fps").value = s.processing?.sample_fps ?? 1.0;
+      $("cfg-min-conf").value = s.processing?.min_confidence ?? 55;
+      $("cfg-padding-pct").value = s.processing?.crop_padding_pct ?? 14;
+      $("cfg-dedup-sec").value = s.processing?.dedup_interval_sec ?? 1.5;
+      $("cfg-templates-dir").value = s.processing?.templates_dir || "templates";
+      $("cfg-image-format").value = s.processing?.image_format || "png";
+      $("cfg-auto-upscale").checked = s.processing?.enable_auto_upscale !== false;
+      $("cfg-blur-filter").checked = s.processing?.enable_blur_filter !== false;
+      $("cfg-export-yolo-default").checked = !!s.processing?.export_yolo_by_default;
+      $("chk-export-yolo").checked = !!s.processing?.export_yolo_by_default;
+
+      // Updater
+      $("cfg-github-repo").value = s.updater?.github_repo || "CleberSGoncalves/Extractor_Template";
+
+      // LDAP
+      $("cfg-ldap-domain").value = ldapRes.domain || "grupoibope.corp";
+      $("cfg-ldap-server").value = ldapRes.server || "10.1.0.1";
+      $("cfg-ldap-basedn").value = ldapRes.base_dn || "";
+
+      syncCapabilitiesUI();
+    } catch (_) {}
+  }
+
+  function showAlert(id, msg, type) {
+    const el = $(id);
+    el.textContent = msg;
+    el.className = `inline-alert ${type}`;
+    el.classList.remove("hidden");
+  }
+
+  async function testServerPermission() {
+    const btn = $("btn-test-server");
+    btn.disabled = true;
+    btn.textContent = "Testando...";
+    try {
+      const res = await api("/api/server/test", {
+        method: "POST",
+        json: {
+          path: $("cfg-server-path").value.trim(),
+          use_session_credentials: $("cfg-server-use-session").checked,
+          custom_username: $("cfg-server-user").value.trim(),
+          custom_password: $("cfg-server-pass").value,
+        },
+      });
+      STATE.serverVerified = !!res.server_verified;
+      STATE.serverVerifiedPath = res.path || "";
+      syncCapabilitiesUI();
+      showAlert("server-test-result", (res.ok ? "✅ " : "❌ ") + res.message, res.ok ? "success" : "error");
+      toast(res.ok ? "Servidor aprovado! Botão liberado na Tela Principal." : "Permissão negada no servidor.", res.ok ? "success" : "error");
+    } catch (err) {
+      showAlert("server-test-result", "❌ " + err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🔍 Testar Permissão do Servidor";
+    }
+  }
+
+  async function testGeminiKey() {
+    const btn = $("btn-test-gemini");
+    btn.disabled = true;
+    btn.textContent = "Validando chave...";
+    try {
+      const res = await api("/api/gemini/test", {
+        method: "POST",
+        json: {
+          api_key: $("cfg-gemini-key").value.trim(),
+          model: $("cfg-gemini-model").value,
+        },
+      });
+      STATE.geminiReady = !!res.gemini_ready;
+      syncCapabilitiesUI();
+      showAlert("gemini-test-result", (res.ok ? "✅ " : "❌ ") + res.message, res.ok ? "success" : "error");
+      toast(res.message, res.ok ? "success" : "error");
+    } catch (err) {
+      showAlert("gemini-test-result", "❌ " + err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "✨ Testar Chave API";
+    }
+  }
+
+  async function saveAllSettings() {
+    try {
+      const payload = {
+        processing: {
+          sample_fps: parseFloat($("cfg-sample-fps").value) || 1.0,
+          min_confidence: parseInt($("cfg-min-conf").value, 10) || 55,
+          crop_padding_pct: parseInt($("cfg-padding-pct").value, 10) || 14,
+          dedup_interval_sec: parseFloat($("cfg-dedup-sec").value) || 1.5,
+          templates_dir: $("cfg-templates-dir").value.trim() || "templates",
+          image_format: $("cfg-image-format").value,
+          enable_auto_upscale: $("cfg-auto-upscale").checked,
+          enable_blur_filter: $("cfg-blur-filter").checked,
+          export_yolo_by_default: $("cfg-export-yolo-default").checked,
+        },
+        gemini: {
+          api_key: $("cfg-gemini-key").value.trim(),
+          model: $("cfg-gemini-model").value,
+          max_frames_per_run: parseInt($("cfg-gemini-max-frames").value, 10) || 180,
+          price_input_per_1m_usd: parseFloat($("cfg-price-in").value) || 0.3,
+          price_output_per_1m_usd: parseFloat($("cfg-price-out").value) || 2.5,
+          usd_to_brl: parseFloat($("cfg-usd-brl").value) || 5.8,
+        },
+        server: {
+          path: $("cfg-server-path").value.trim(),
+          use_session_credentials: $("cfg-server-use-session").checked,
+          custom_username: $("cfg-server-user").value.trim(),
+        },
+        updater: {
+          github_repo: $("cfg-github-repo").value.trim(),
+        },
+      };
+      const res = await api("/api/settings", { method: "PUT", json: payload });
+      STATE.geminiReady = !!res.gemini_ready;
+      STATE.serverVerified = !!res.server_verified;
+      $("chk-export-yolo").checked = !!payload.processing.export_yolo_by_default;
+      syncCapabilitiesUI();
+      toast("Configurações salvas com sucesso!", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function saveLdapConfig() {
+    try {
+      await api("/api/ldap/config", {
+        method: "POST",
+        json: {
+          domain: $("cfg-ldap-domain").value.trim(),
+          server: $("cfg-ldap-server").value.trim(),
+          base_dn: $("cfg-ldap-basedn").value.trim(),
+        },
+      });
+      toast("Configuração Active Directory salva.", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function testLdapConnection() {
+    try {
+      const res = await api("/api/ldap/test", {
+        method: "POST",
+        json: {
+          domain: $("cfg-ldap-domain").value.trim(),
+          server: $("cfg-ldap-server").value.trim(),
+          base_dn: $("cfg-ldap-basedn").value.trim(),
+        },
+      });
+      showAlert("ldap-test-result", (res.ok ? "✅ " : "❌ ") + res.message, res.ok ? "success" : "error");
+    } catch (err) {
+      showAlert("ldap-test-result", "❌ " + err.message, "error");
+    }
+  }
+
+  async function checkUpdaterStatus() {
+    try {
+      const st = await api("/api/updater/status");
+      renderUpdaterStatus(st);
+    } catch (_) {}
+  }
+
+  async function checkUpdatesNow() {
+    $("upd-msg").textContent = "Consultando GitHub...";
+    try {
+      const st = await api("/api/updater/check", { method: "POST" });
+      renderUpdaterStatus(st);
+      toast(st.message, st.update_available ? "warning" : "info");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function applyUpdateNow() {
+    try {
+      const res = await api("/api/updater/apply", { method: "POST" });
+      toast(res.message, res.ok ? "success" : "warning");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function renderUpdaterStatus(st) {
+    $("upd-cur-ver").textContent = `v${st.current_version || "1.0.0"}`;
+    $("upd-msg").textContent = st.message || "";
+    $("btn-apply-update").classList.toggle("hidden", !st.update_available);
+    const pill = $("topbar-update-pill");
+    if (st.update_available) {
+      pill.textContent = `⬆️ v${st.remote_version} disponível`;
+      pill.classList.remove("hidden");
+    } else {
+      pill.classList.add("hidden");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

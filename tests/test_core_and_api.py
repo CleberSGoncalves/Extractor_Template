@@ -1,0 +1,303 @@
+"""Suíte de testes automatizados (unitários + integração + pipeline real de vídeo)."""
+from __future__ import annotations
+
+import io
+import time
+import zipfile
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api.server import create_app
+from app.core.auth_ad import DEFAULT_LOCAL_ADMIN_PASS, DEFAULT_LOCAL_ADMIN_USER, normalize_username
+from app.core.auto_updater import parse_semver
+from app.vision.local_detector import normalize_brand_text, score_text_against_brand
+from app.vision.template_exporter import sanitize_folder_token
+
+
+def _create_synthetic_sports_video(path: Path) -> Path:
+    """Cria um vídeo MP4 curto (4s @ 10fps) simulando placas de estádio 'HAVAIANAS' e 'ITAU'."""
+    w, h, fps = 640, 360, 10
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    writer = cv2.VideoWriter(str(path), fourcc, fps, (w, h))
+    assert writer.isOpened(), "Falha ao criar vídeo sintético"
+
+    for i in range(40):
+        # Fundo gramado verde escuro + área de placas no topo
+        frame = np.zeros((h, w, 3), dtype=np.uint8)
+        frame[:, :] = (35, 110, 40)  # gramado
+        cv2.rectangle(frame, (0, 0), (w, 120), (20, 25, 35), -1)  # arquibancada/placas
+
+        if i < 20:
+            # Placa HAVAIANAS bem nítida
+            cv2.rectangle(frame, (80, 35), (560, 105), (255, 255, 255), -1)
+            cv2.putText(frame, "HAVAIANAS", (125, 88), cv2.FONT_HERSHEY_SIMPLEX, 2.0, (20, 30, 210), 5, cv2.LINE_AA)
+            # Movimento leve no campo para evitar dHash 100% congelado
+            cv2.circle(frame, (100 + i * 20, 240), 18, (255, 255, 255), -1)
+        else:
+            # Duas placas simultâneas: ITAU e HAVAIANAS
+            cv2.rectangle(frame, (40, 30), (300, 105), (0, 120, 255), -1)
+            cv2.putText(frame, "ITAU", (95, 86), cv2.FONT_HERSHEY_SIMPLEX, 1.9, (255, 255, 255), 5, cv2.LINE_AA)
+            cv2.rectangle(frame, (330, 30), (610, 105), (255, 255, 255), -1)
+            cv2.putText(frame, "HAVAIANAS", (345, 82), cv2.FONT_HERSHEY_SIMPLEX, 1.25, (15, 20, 190), 4, cv2.LINE_AA)
+            cv2.circle(frame, (500 - (i - 20) * 18, 250), 18, (240, 240, 240), -1)
+
+        writer.write(frame)
+    writer.release()
+    return path
+
+
+@pytest.fixture()
+def client(tmp_path: Path):
+    app = create_app(base_dir=tmp_path)
+    with TestClient(app) as tc:
+        yield tc, tmp_path
+
+
+def _login(tc: TestClient) -> dict:
+    r = tc.post(
+        "/api/auth/login",
+        json={"username": DEFAULT_LOCAL_ADMIN_USER, "password": DEFAULT_LOCAL_ADMIN_PASS},
+    )
+    assert r.status_code == 200, r.text
+    token = r.json()["token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_unit_helpers():
+    assert normalize_username("GRUPOIBOPE\\Cleber.Goncalves")[1] == "cleber.goncalves"
+    assert normalize_username("cleber@grupoibope.corp")[1] == "cleber"
+    assert normalize_brand_text("Itaú Unibanco!") == "itau unibanco"
+    assert sanitize_folder_token("Itaú / Repucom") == "Itau_Repucom"
+    assert parse_semver("v1.2.10") > parse_semver("1.2.2")
+
+    s_exact, _ = score_text_against_brand("HAVAIANAS BRASIL", ["Havaianas"])
+    assert s_exact >= 90.0
+    s_short_false, _ = score_text_against_brand("website", ["Itaú"])
+    assert s_short_false < 60.0
+
+
+def test_auth_protection_and_login(client):
+    tc, _ = client
+    # Sem token -> bloqueado (401)
+    assert tc.get("/api/brands").status_code == 401
+    assert tc.get("/api/settings").status_code == 401
+
+    # Senha errada -> 401
+    bad = tc.post("/api/auth/login", json={"username": "admin", "password": "wrong"})
+    assert bad.status_code == 401
+
+    # Login correto -> 200 e acesso liberado
+    headers = _login(tc)
+    me = tc.get("/api/auth/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["user"]["username"] == "admin"
+    assert me.json()["gemini_ready"] is False
+    assert me.json()["user"]["server_verified"] is False
+
+
+def test_brands_crud_and_server_permission_flow(client):
+    tc, tmp_path = client
+    headers = _login(tc)
+
+    # Cadastra marcas (individual + lote)
+    r1 = tc.post("/api/brands", headers=headers, json={"name": "Itaú", "aliases": ["Itau"]})
+    assert r1.status_code == 200
+    b_itau = r1.json()["brand"]
+    assert b_itau["name"] == "Itaú"
+
+    r_bulk = tc.post("/api/brands/bulk", headers=headers, json={"names": ["Havaianas", "Betano", "Itaú"]})
+    assert r_bulk.status_code == 200
+    assert len(r_bulk.json()["created"]) == 2
+    assert "Itaú" in r_bulk.json()["skipped"]
+
+    # Navegação no servidor bloqueada antes do teste de permissão
+    assert tc.get("/api/server/browse", headers=headers).status_code == 403
+
+    # Cria pasta simulando servidor de vídeos com um mp4
+    srv_dir = tmp_path / "fake_server_videos"
+    srv_dir.mkdir()
+    _create_synthetic_sports_video(srv_dir / "jogo_teste.mp4")
+
+    # Testa permissão em caminho inválido -> ok=False
+    bad_srv = tc.post("/api/server/test", headers=headers, json={"path": str(tmp_path / "nao_existe")})
+    assert bad_srv.status_code == 200
+    assert bad_srv.json()["ok"] is False
+
+    # Testa permissão no diretório real -> ok=True e libera browse!
+    ok_srv = tc.post("/api/server/test", headers=headers, json={"path": str(srv_dir)})
+    assert ok_srv.status_code == 200
+    assert ok_srv.json()["ok"] is True
+    assert ok_srv.json()["stats"]["videos"] == 1
+
+    browse = tc.get("/api/server/browse", headers=headers)
+    assert browse.status_code == 200
+    assert len(browse.json()["videos"]) == 1
+    assert browse.json()["videos"][0]["name"] == "jogo_teste.mp4"
+
+
+def test_gemini_cost_estimation_and_encryption(client):
+    tc, tmp_path = client
+    headers = _login(tc)
+
+    # Estimativa dinâmica de custo para vídeo de 30 min (1800s)
+    est_g = tc.post(
+        "/api/scan/estimate",
+        headers=headers,
+        json={"duration_sec": 1800, "brands_count": 2, "engine_mode": "gemini", "sample_fps": 1.0},
+    )
+    assert est_g.status_code == 200
+    eg = est_g.json()
+    assert eg["estimated_cost_usd"] > 0
+    assert eg["estimated_cost_brl"] > eg["estimated_cost_usd"]
+    assert len(eg["advantages"]) >= 4
+
+    # Híbrido deve ser mais barato que Gemini puro
+    est_h = tc.post(
+        "/api/scan/estimate",
+        headers=headers,
+        json={"duration_sec": 1800, "brands_count": 2, "engine_mode": "hybrid", "sample_fps": 1.0},
+    )
+    assert est_h.json()["estimated_cost_usd"] <= eg["estimated_cost_usd"]
+
+    # Salva chave fake -> deve ser armazenada criptografada e mascarada
+    tc.put("/api/settings", headers=headers, json={"gemini": {"api_key": "AIzaSyTestFakeKey123456"}})
+    raw_settings = (tmp_path / "config" / "settings.json").read_text(encoding="utf-8")
+    assert "AIzaSyTestFakeKey123456" not in raw_settings
+    pub = tc.get("/api/settings", headers=headers).json()
+    assert pub["settings"]["gemini"]["has_api_key"] is True
+    assert pub["settings"]["gemini"]["api_key_masked"].endswith("3456")
+    assert pub["gemini_ready"] is False  # Ainda não validada via /api/gemini/test!
+
+
+def test_full_multibrand_scan_crop_yolo_and_templates_query(client):
+    tc, tmp_path = client
+    headers = _login(tc)
+
+    # 1) Cadastra 2 marcas simultâneas
+    b1 = tc.post("/api/brands", headers=headers, json={"name": "Havaianas"}).json()["brand"]
+    b2 = tc.post("/api/brands", headers=headers, json={"name": "Itaú", "aliases": ["Itau"]}).json()["brand"]
+
+    # 2) Cria vídeo sintético com placas das duas marcas
+    vid_path = _create_synthetic_sports_video(tmp_path / "partida_repucom.mp4")
+
+    # 3) Executa varredura real multi-marca via motor Local ONNX (RapidOCR)
+    start = tc.post(
+        "/api/scan/start",
+        headers=headers,
+        json={
+            "video_path": str(vid_path),
+            "source_type": "local",
+            "brand_ids": [b1["id"], b2["id"]],
+            "engine_mode": "local",
+            "sample_fps": 2.0,
+            "min_confidence": 55,
+        },
+    )
+    assert start.status_code == 200, start.text
+
+    # Aguarda conclusão da thread de varredura
+    snap = {}
+    for _ in range(120):
+        snap = tc.get("/api/scan/state", headers=headers).json()
+        if snap["state"] in ("completed", "error", "cancelled"):
+            break
+        time.sleep(0.25)
+
+    assert snap["state"] == "completed", snap
+    dets = snap["detections"]
+    assert len(dets) >= 2, f"Esperava detectar Havaianas e Itaú, obteve: {dets}"
+
+    found_brands = {d["brand_name"] for d in dets}
+    assert "Havaianas" in found_brands, f"Havaianas não detectada: {found_brands}"
+    assert "Itaú" in found_brands, f"Itaú não detectado: {found_brands}"
+
+    # 4) Verifica frame e miniatura + ajuste manual de bbox
+    first = dets[0]
+    assert tc.get(first["frame_url"], headers=headers).status_code == 200
+    assert tc.get(first["thumb_url"], headers=headers).status_code == 200
+
+    adj = tc.patch(
+        f"/api/scan/detection/{first['id']}",
+        headers=headers,
+        json={"approved": True, "box": [first["box"][0], first["box"][1], first["box"][2], first["box"][3]]},
+    )
+    assert adj.status_code == 200
+    assert adj.json()["detection"]["manually_adjusted"] is True
+
+    # 5) Gera Templates + anotações YOLO
+    gen = tc.post("/api/scan/generate-templates", headers=headers, json={"export_yolo": True})
+    assert gen.status_code == 200, gen.text
+    res = gen.json()["result"]
+    assert res["total_saved"] >= 2
+    assert len(res["batches"]) == 2
+
+    # 6) Valida pastas físicas templates/<marca>_<data>/ e arquivos YOLO
+    for b in res["batches"]:
+        bdir = Path(b["path"])
+        assert bdir.exists()
+        assert (bdir / "metadata.json").exists()
+        assert (bdir / "yolo" / "classes.txt").exists()
+        assert len(list((bdir / "yolo" / "labels").glob("*.txt"))) >= 1
+
+    # 7) Consulta na aba Templates + Download ZIP
+    batches_res = tc.get("/api/templates/batches", headers=headers).json()
+    assert len(batches_res["batches"]) == 2
+    first_folder = batches_res["batches"][0]["folder_name"]
+    z = tc.get(f"/api/templates/batch/{first_folder}/zip", headers=headers)
+    assert z.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
+        assert any(name.endswith("metadata.json") for name in zf.namelist())
+
+    # 8) Logs foram registrados
+    logs = tc.get("/api/logs", headers=headers).json()["logs"]
+    assert len(logs) >= 5
+
+
+def test_real_sample_proxy_video_240x192(client):
+    """Valida leitura, streaming Range HTTP e varredura parcial no vídeo real da pasta amostras/."""
+    sample = Path(r"E:\desenvolvimento\Extractor_Template\amostras\H376_PV3445_20250924130000000_66_133000000_0_SZ17975247_CS1.mp4")
+    if not sample.exists():
+        pytest.skip("Vídeo de amostra não presente")
+
+    tc, _ = client
+    headers = _login(tc)
+    b = tc.post("/api/brands", headers=headers, json={"name": "Itaú", "aliases": ["Itau"]}).json()["brand"]
+
+    insp = tc.post("/api/video/inspect", headers=headers, json={"path": str(sample), "source_type": "local"})
+    assert insp.status_code == 200
+    meta = insp.json()["video"]
+    assert meta["width"] == 240 and meta["height"] == 192
+    assert meta["is_low_res_proxy"] is True
+
+    # Testa streaming HTTP Range 206 para o player HTML5
+    st = tc.get(
+        f"/api/video/stream?path={sample}",
+        headers={**headers, "Range": "bytes=0-65535"},
+    )
+    assert st.status_code == 206
+    assert len(st.content) == 65536
+
+    # Roda varredura rápida dos primeiros 6 segundos para provar estabilidade + auto-upscale
+    r = tc.post(
+        "/api/scan/start",
+        headers=headers,
+        json={
+            "video_path": str(sample),
+            "brand_ids": [b["id"]],
+            "engine_mode": "local",
+            "sample_fps": 0.5,
+            "max_duration_sec": 6.0,
+        },
+    )
+    assert r.status_code == 200
+    for _ in range(80):
+        snap = tc.get("/api/scan/state", headers=headers).json()
+        if snap["state"] in ("completed", "error"):
+            break
+        time.sleep(0.25)
+    assert snap["state"] == "completed"
+    assert snap["progress"]["frames_analyzed"] >= 2

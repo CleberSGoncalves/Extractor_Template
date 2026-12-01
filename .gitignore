@@ -1,0 +1,38 @@
+# Python / Virtualenv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Build / Dist
+build/
+dist/
+*.spec.bak
+
+# Dados locais sensiveis e runtime
+data/
+config/secret.key
+config/settings.json
+config/ldap_config.json
+config/github_token.txt
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Videos de amostra pesados e templates gerados em testes locais
+amostras/
+templates/*
+!templates/.gitkeep
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+update_launcher.bat
+*.bak
+*_new.exe
+*_old.exe

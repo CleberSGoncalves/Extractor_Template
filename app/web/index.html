@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Extractor Template — IBOPE Repucom</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <!-- Toast Notifications -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- ==================== TELA DE LOGIN AD GRUPO IBOPE ==================== -->
+  <section id="login-view" class="login-view">
+    <div class="login-bg-glow"></div>
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-logo-mark">
+          <svg viewBox="0 0 40 40" fill="none">
+            <rect width="40" height="40" rx="10" fill="url(#lg1)"/>
+            <path d="M10 14h6v-3h-9v9h3v-6zm20 0v6h3v-9h-9v3h6zM10 26v-6H7v9h9v-3h-6zm20 0h-6v3h9v-9h-3v6z" fill="#06121E"/>
+            <circle cx="20" cy="20" r="5" fill="#06121E"/>
+            <defs>
+              <linearGradient id="lg1" x1="0" y1="0" x2="40" y2="40">
+                <stop stop-color="#06B6D4"/>
+                <stop offset="1" stop-color="#10B981"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div>
+          <span class="org-tag">GRUPO IBOPE • REPUCOM</span>
+          <h1>Extractor Template</h1>
+          <p>Extração Inteligente de Marcas &amp; Templates Esportivos</p>
+        </div>
+      </div>
+
+      <div id="login-ad-badge" class="ad-status-pill checking">
+        <span class="dot"></span>
+        <span id="login-ad-text">Verificando controlador Active Directory (grupoibope.corp)...</span>
+      </div>
+
+      <form id="login-form" class="login-form">
+        <div class="form-group">
+          <label for="login-username">Usuário Corporativo (AD Grupo IBOPE)</label>
+          <input id="login-username" type="text" placeholder="ex: nome.sobrenome ou usuario@grupoibope.corp" autocomplete="username" required />
+        </div>
+        <div class="form-group">
+          <label for="login-password">Senha de Rede</label>
+          <input id="login-password" type="password" placeholder="Digite sua senha" autocomplete="current-password" required />
+        </div>
+        <div id="login-error" class="inline-alert error hidden"></div>
+        <button id="login-submit-btn" type="submit" class="btn btn-primary btn-lg btn-block">
+          Entrar no Extractor Template
+        </button>
+      </form>
+
+      <div class="login-footer">
+        <span id="login-version-label">v1.0.0</span>
+        <span>•</span>
+        <span id="login-hw-label">Processamento Local</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== APLICAÇÃO PRINCIPAL ==================== -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Topbar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="mini-logo">
+          <svg viewBox="0 0 40 40" fill="none">
+            <rect width="40" height="40" rx="10" fill="url(#lg2)"/>
+            <path d="M10 14h6v-3h-9v9h3v-6zm20 0v6h3v-9h-9v3h6zM10 26v-6H7v9h9v-3h-6zm20 0h-6v3h9v-9h-3v6z" fill="#06121E"/>
+            <circle cx="20" cy="20" r="5" fill="#06121E"/>
+            <defs>
+              <linearGradient id="lg2" x1="0" y1="0" x2="40" y2="40">
+                <stop stop-color="#06B6D4"/>
+                <stop offset="1" stop-color="#10B981"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-title-wrap">
+          <span class="app-title">Extractor Template</span>
+          <span class="app-subtitle">IBOPE REPUCOM</span>
+        </div>
+      </div>
+
+      <nav class="main-nav" role="tablist">
+        <button class="nav-tab active" data-tab="process" role="tab">
+          <span class="tab-ico">🎬</span> Processamento de Vídeo
+        </button>
+        <button class="nav-tab" data-tab="brands" role="tab">
+          <span class="tab-ico">🏷️</span> Cadastro de Marcas
+        </button>
+        <button class="nav-tab" data-tab="templates" role="tab">
+          <span class="tab-ico">🖼️</span> Consulta de Templates
+        </button>
+        <button class="nav-tab" data-tab="logs" role="tab">
+          <span class="tab-ico">📜</span> Logs
+        </button>
+        <button class="nav-tab" data-tab="settings" role="tab">
+          <span class="tab-ico">⚙️</span> Configurações
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <button id="topbar-update-pill" class="update-pill hidden" title="Nova versão disponível no GitHub">
+          ⬆️ Nova versão
+        </button>
+        <div id="topbar-hw-badge" class="hw-pill" title="Aceleração local desta estação">CPU</div>
+        <div class="user-chip">
+          <div class="user-avatar" id="user-avatar">AD</div>
+          <div class="user-info">
+            <span id="user-display-name" class="user-name">Usuário</span>
+            <span id="user-auth-type" class="user-meta">AD Grupo IBOPE</span>
+          </div>
+          <button id="logout-btn" class="btn btn-ghost btn-xs" title="Sair da sessão">Sair</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Conteúdo das Abas -->
+    <main class="main-content">
+
+      <!-- ==================== ABA 1: PROCESSAMENTO DE VÍDEO ==================== -->
+      <section id="tab-process" class="tab-pane active">
+        <!-- Barra Superior de Controle -->
+        <div class="control-deck card">
+          <div class="deck-group source-group">
+            <label class="deck-label">1. Origem do Vídeo</label>
+            <div class="btn-row">
+              <button id="btn-load-local" class="btn btn-secondary">
+                💻 Carregar da Máquina
+              </button>
+              <input id="fallback-video-file" type="file" accept="video/*" class="hidden" />
+              <button id="btn-load-server" class="btn btn-secondary" disabled title="Configure e teste a permissão do servidor na aba Configurações">
+                🌐 Carregar do Servidor
+              </button>
+            </div>
+            <div id="loaded-video-pill" class="video-meta-strip">
+              Nenhum vídeo carregado
+            </div>
+          </div>
+
+          <div class="deck-group brands-group">
+            <label class="deck-label">2. Marcas para Localizar (1 ou várias)</label>
+            <div class="multi-brand-box">
+              <div id="selected-brands-chips" class="chips-wrap">
+                <span class="placeholder-txt">Selecione marcas abaixo...</span>
+              </div>
+              <div class="brand-picker-row">
+                <input id="process-brand-search" type="text" placeholder="Filtrar ou clicar para adicionar marcas..." />
+                <button id="btn-select-all-brands" class="btn btn-ghost btn-xs" title="Selecionar todas ativas">Todas</button>
+                <button id="btn-clear-brands" class="btn btn-ghost btn-xs" title="Limpar seleção">Limpar</button>
+              </div>
+              <div id="available-brands-pills" class="available-brands-list"></div>
+            </div>
+          </div>
+
+          <div class="deck-group engine-group">
+            <label class="deck-label">3. Motor de Extração &amp; Ação</label>
+            <div class="engine-selector">
+              <button class="engine-opt active" data-engine="local" id="eng-local">
+                <strong>Local ONNX</strong>
+                <small>Gratuito • CPU/GPU</small>
+              </button>
+              <button class="engine-opt" data-engine="hybrid" id="eng-hybrid" disabled title="Configure e teste a chave Gemini nas Configurações">
+                <strong>Híbrido IA</strong>
+                <small>Local + Gemini</small>
+              </button>
+              <button class="engine-opt" data-engine="gemini" id="eng-gemini" disabled title="Configure e teste a chave Gemini nas Configurações">
+                <strong>Gemini Vision</strong>
+                <small>Precisão Máxima</small>
+              </button>
+            </div>
+            <div class="action-buttons">
+              <button id="btn-start-scan" class="btn btn-primary">▶ Iniciar Varredura</button>
+              <button id="btn-pause-scan" class="btn btn-warning hidden">⏸ Pausar</button>
+              <button id="btn-resume-scan" class="btn btn-success hidden">▶ Retomar</button>
+              <button id="btn-cancel-scan" class="btn btn-danger hidden">⏹ Parar</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Workspace Principal: Player à Esquerda + Detecções em Tempo Real à Direita -->
+        <div class="process-grid">
+          <!-- Player + Varredura Ao Vivo -->
+          <div class="player-column card">
+            <div class="panel-header">
+              <div class="panel-title-row">
+                <h3>Player &amp; Varredura em Tempo Real</h3>
+                <span id="scan-state-badge" class="status-badge idle">Aguardando</span>
+              </div>
+              <div class="view-mode-switch">
+                <button id="mode-player-btn" class="mini-pill active">Player</button>
+                <button id="mode-live-btn" class="mini-pill">Varredura Ao Vivo</button>
+              </div>
+            </div>
+
+            <div class="video-stage" id="video-stage">
+              <div id="video-empty-state" class="video-empty-state">
+                <div class="empty-ico">🎥</div>
+                <h4>Carregue um vídeo para começar</h4>
+                <p>Use o botão <strong>Carregar da Máquina</strong> ou <strong>Carregar do Servidor</strong> para assistir e varrer marcas em tempo real.</p>
+              </div>
+
+              <video id="main-video" class="main-video hidden" preload="metadata"></video>
+              <canvas id="video-overlay-canvas" class="video-overlay-canvas hidden"></canvas>
+              <img id="live-scan-preview" class="live-scan-preview hidden" alt="Varredura ao vivo" />
+
+              <div id="live-scan-hud" class="live-scan-hud hidden">
+                <span class="rec-dot"></span>
+                <span id="live-hud-text">VARRENDO...</span>
+              </div>
+            </div>
+
+            <!-- Timeline Inteligente com Marcadores por Marca -->
+            <div class="timeline-section">
+              <div class="timeline-track-wrap">
+                <div id="timeline-markers" class="timeline-markers"></div>
+                <input id="video-seek-bar" type="range" min="0" max="100" step="0.1" value="0" class="seek-slider" disabled />
+              </div>
+
+              <div class="player-controls">
+                <div class="controls-left">
+                  <button id="btn-play-pause" class="btn btn-secondary btn-sm" disabled>▶ Play</button>
+                  <button id="btn-step-back" class="btn btn-ghost btn-sm" title="Voltar 1 frame" disabled>⏮ -1f</button>
+                  <button id="btn-step-fwd" class="btn btn-ghost btn-sm" title="Avançar 1 frame" disabled>+1f ⏭</button>
+                  <select id="playback-speed" class="select-compact" title="Velocidade">
+                    <option value="0.5">0.5x</option>
+                    <option value="1" selected>1.0x</option>
+                    <option value="1.5">1.5x</option>
+                    <option value="2">2.0x</option>
+                  </select>
+                </div>
+                <div class="timecode-display">
+                  <span id="time-current">00:00</span> / <span id="time-total">00:00</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Barra de Progresso do Processamento -->
+            <div class="scan-progress-box">
+              <div class="progress-meta">
+                <span id="scan-progress-msg">Pronto para processar</span>
+                <span id="scan-progress-stats" class="mono">0% • ETA --</span>
+              </div>
+              <div class="progress-bar-track">
+                <div id="scan-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
+              </div>
+              <div id="scan-brand-counters" class="brand-counters-row"></div>
+            </div>
+          </div>
+
+          <!-- Painel Direito: Detecções em Tempo Real & Geração de Template -->
+          <div class="detections-column card">
+            <div class="panel-header">
+              <div class="panel-title-row">
+                <h3>Marcas Localizadas</h3>
+                <span id="detections-count-badge" class="count-pill">0</span>
+              </div>
+              <button id="btn-select-best" class="btn btn-ghost btn-xs" title="Escolhe automaticamente os frames mais nítidos e diversos por marca" disabled>
+                ✨ Melhores
+              </button>
+            </div>
+
+            <div class="det-filters-bar">
+              <select id="det-filter-brand" class="select-compact">
+                <option value="all">Todas as marcas</option>
+              </select>
+              <div class="conf-slider-wrap">
+                <label>Conf. ≥ <strong id="det-filter-conf-val">0%</strong></label>
+                <input id="det-filter-conf" type="range" min="0" max="99" value="0" />
+              </div>
+            </div>
+
+            <div id="detections-list" class="detections-list">
+              <div class="empty-list-msg">
+                As aparições das marcas aparecerão aqui em tempo real conforme o vídeo for varrido. Clique em qualquer item para abrir o frame e validar.
+              </div>
+            </div>
+
+            <!-- Rodapé de Geração de Templates -->
+            <div class="generate-footer">
+              <label class="checkbox-inline" title="Salva também o frame original e labels .txt no padrão YOLO para treinamento">
+                <input id="chk-export-yolo" type="checkbox" />
+                <span>Incluir anotações YOLO (.txt)</span>
+              </label>
+              <button id="btn-generate-templates" class="btn btn-success btn-block btn-lg" disabled>
+                ✂️ Gerar Templates (<span id="approved-count">0</span>)
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== ABA 2: CADASTRO DE MARCAS ==================== -->
+      <section id="tab-brands" class="tab-pane">
+        <div class="two-col-layout">
+          <div class="card">
+            <h3>Nova Marca</h3>
+            <p class="muted">Cadastre o nome da marca para localizá-la em jogos, camisas, placas de estádio e banners.</p>
+            <form id="brand-create-form" class="stack-form">
+              <div class="form-group">
+                <label for="brand-name-input">Nome da Marca *</label>
+                <input id="brand-name-input" type="text" placeholder="Ex: Havaianas, Itaú, Betano, Brahma..." required />
+              </div>
+              <div class="form-group">
+                <label for="brand-aliases-input">Variações / Aliases (opcional, separados por vírgula)</label>
+                <input id="brand-aliases-input" type="text" placeholder="Ex: Itau, Banco Itau" />
+              </div>
+              <div class="form-group">
+                <label for="brand-color-input">Cor de Destaque no Player</label>
+                <div class="color-row">
+                  <input id="brand-color-input" type="color" value="#06B6D4" />
+                  <span class="muted small">Usada nas caixas de detecção e marcadores da timeline</span>
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-block">+ Cadastrar Marca</button>
+            </form>
+
+            <hr class="divider" />
+            <h4>Cadastro Rápido em Lote</h4>
+            <p class="muted small">Cole várias marcas (uma por linha) para cadastrar tudo de uma vez.</p>
+            <textarea id="brand-bulk-textarea" rows="4" placeholder="Havaianas&#10;Itaú&#10;Amstel&#10;Betano"></textarea>
+            <button id="btn-brand-bulk" class="btn btn-secondary btn-block" style="margin-top:8px;">
+              Importar Lista de Marcas
+            </button>
+          </div>
+
+          <div class="card">
+            <div class="panel-header">
+              <h3>Marcas Cadastradas (<span id="brands-total-count">0</span>)</h3>
+              <input id="brands-table-search" type="text" class="search-input" placeholder="Buscar marca..." />
+            </div>
+            <div id="brands-list-container" class="brands-cards-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== ABA 3: CONSULTA DE TEMPLATES ==================== -->
+      <section id="tab-templates" class="tab-pane">
+        <div class="templates-layout">
+          <div class="card batches-sidebar">
+            <div class="panel-header">
+              <h3>Pastas Criadas</h3>
+              <button id="btn-refresh-templates" class="btn btn-ghost btn-xs">🔄</button>
+            </div>
+            <div class="stack-sm">
+              <select id="tpl-filter-brand" class="select-full">
+                <option value="all">Todas as marcas</option>
+              </select>
+              <input id="tpl-search-input" type="text" placeholder="Buscar pasta ou vídeo..." />
+              <button id="btn-open-templates-root" class="btn btn-secondary btn-sm btn-block">
+                📂 Abrir Pasta templates\
+              </button>
+            </div>
+            <div id="batches-list" class="batches-list"></div>
+          </div>
+
+          <div class="card templates-viewer">
+            <div id="batch-header" class="panel-header">
+              <div>
+                <h3 id="selected-batch-title">Selecione uma pasta de templates</h3>
+                <p id="selected-batch-meta" class="muted small">Os recortes gerados ficam organizados em templates\marca_data</p>
+              </div>
+              <div id="batch-actions" class="btn-row hidden">
+                <button id="btn-batch-explorer" class="btn btn-secondary btn-sm">📂 Abrir Pasta</button>
+                <button id="btn-batch-zip" class="btn btn-primary btn-sm">📦 Baixar ZIP</button>
+                <button id="btn-batch-delete" class="btn btn-danger btn-sm">🗑️ Excluir Lote</button>
+              </div>
+            </div>
+            <div id="templates-gallery" class="templates-gallery">
+              <div class="empty-list-msg">Nenhum lote selecionado.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== ABA 4: LOGS DO SISTEMA ==================== -->
+      <section id="tab-logs" class="tab-pane">
+        <div class="card logs-card">
+          <div class="panel-header">
+            <h3>Logs de Eventos em Tempo Real</h3>
+            <div class="btn-row">
+              <select id="log-filter-level" class="select-compact">
+                <option value="ALL">Todos os níveis</option>
+                <option value="INFO">INFO</option>
+                <option value="SUCCESS">SUCCESS</option>
+                <option value="WARNING">WARNING</option>
+                <option value="ERROR">ERROR</option>
+                <option value="AI">AI / Gemini</option>
+                <option value="SERVER">SERVER</option>
+                <option value="AUTH">AUTH / AD</option>
+                <option value="UPDATE">UPDATE</option>
+              </select>
+              <input id="log-search-input" type="text" class="search-input" placeholder="Filtrar eventos..." />
+              <label class="checkbox-inline small">
+                <input id="log-autoscroll" type="checkbox" checked />
+                <span>Auto-scroll</span>
+              </label>
+              <button id="btn-logs-export" class="btn btn-secondary btn-sm">⬇️ Exportar .txt</button>
+              <button id="btn-logs-clear" class="btn btn-ghost btn-sm">🧹 Limpar</button>
+            </div>
+          </div>
+          <div id="logs-console" class="logs-console"></div>
+        </div>
+      </section>
+
+      <!-- ==================== ABA 5: CONFIGURAÇÕES ==================== -->
+      <section id="tab-settings" class="tab-pane">
+        <div class="settings-grid">
+          <!-- Card 1: Servidor de Vídeos (Rede / UNC) -->
+          <div class="card">
+            <div class="card-title-icon">🌐 <h3>Servidor de Vídeos (Rede / UNC)</h3></div>
+            <p class="muted small">Informe o caminho da pasta de vídeos no servidor (campo livre). Teste se o seu usuário tem permissão de acesso para liberar o carregamento direto na Tela Principal.</p>
+            <div class="stack-form">
+              <div class="form-group">
+                <label for="cfg-server-path">Caminho da Pasta no Servidor</label>
+                <input id="cfg-server-path" type="text" placeholder="Ex: \\servidor.grupoibope.corp\Repucom\Videos" />
+              </div>
+              <label class="checkbox-inline">
+                <input id="cfg-server-use-session" type="checkbox" checked />
+                <span>Usar credenciais do usuário AD logado nesta sessão</span>
+              </label>
+              <div id="cfg-server-custom-creds" class="two-input-row hidden">
+                <input id="cfg-server-user" type="text" placeholder="Usuário alternativo (opcional)" />
+                <input id="cfg-server-pass" type="password" placeholder="Senha (não gravada em disco)" />
+              </div>
+              <div class="btn-row">
+                <button id="btn-test-server" class="btn btn-primary">🔍 Testar Permissão do Servidor</button>
+              </div>
+              <div id="server-test-result" class="inline-alert hidden"></div>
+            </div>
+          </div>
+
+          <!-- Card 2: Google Gemini AI -->
+          <div class="card">
+            <div class="card-title-icon">✨ <h3>Google Gemini Vision (Precisão Máxima)</h3></div>
+            <p class="muted small">Configure e valide sua chave API do Google Gemini para habilitar a extração multimodal de alta precisão (armazenada criptografada).</p>
+            <div class="stack-form">
+              <div class="form-group">
+                <label for="cfg-gemini-key">Gemini API Key</label>
+                <input id="cfg-gemini-key" type="password" placeholder="Cole sua API Key (AIza...)" />
+              </div>
+              <div class="two-input-row">
+                <div class="form-group">
+                  <label for="cfg-gemini-model">Modelo Gemini</label>
+                  <select id="cfg-gemini-model">
+                    <option value="gemini-2.5-flash">gemini-2.5-flash (Recomendado / Rápido)</option>
+                    <option value="gemini-2.5-pro">gemini-2.5-pro (Ultra Precisão)</option>
+                    <option value="gemini-2.0-flash">gemini-2.0-flash (Econômico)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="cfg-gemini-max-frames">Limite máx. frames/vídeo</label>
+                  <input id="cfg-gemini-max-frames" type="number" min="10" max="1000" value="180" />
+                </div>
+              </div>
+              <div class="three-input-row">
+                <div class="form-group">
+                  <label for="cfg-price-in">Input US$/1M</label>
+                  <input id="cfg-price-in" type="number" step="0.01" value="0.30" />
+                </div>
+                <div class="form-group">
+                  <label for="cfg-price-out">Output US$/1M</label>
+                  <input id="cfg-price-out" type="number" step="0.01" value="2.50" />
+                </div>
+                <div class="form-group">
+                  <label for="cfg-usd-brl">Cotação R$/US$</label>
+                  <input id="cfg-usd-brl" type="number" step="0.05" value="5.80" />
+                </div>
+              </div>
+              <div class="btn-row">
+                <button id="btn-test-gemini" class="btn btn-primary">✨ Testar Chave API</button>
+              </div>
+              <div id="gemini-test-result" class="inline-alert hidden"></div>
+            </div>
+          </div>
+
+          <!-- Card 3: Parâmetros de Processamento & Recorte -->
+          <div class="card">
+            <div class="card-title-icon">🎛️ <h3>Parâmetros de Processamento &amp; Templates</h3></div>
+            <div class="stack-form">
+              <div class="two-input-row">
+                <div class="form-group">
+                  <label for="cfg-sample-fps">Amostragem (FPS analisados)</label>
+                  <input id="cfg-sample-fps" type="number" step="0.25" min="0.25" max="5" value="1.0" />
+                </div>
+                <div class="form-group">
+                  <label for="cfg-min-conf">Confiança Mínima (%)</label>
+                  <input id="cfg-min-conf" type="number" min="20" max="99" value="55" />
+                </div>
+              </div>
+              <div class="two-input-row">
+                <div class="form-group">
+                  <label for="cfg-padding-pct">Margem no Recorte (%)</label>
+                  <input id="cfg-padding-pct" type="number" min="0" max="50" value="14" />
+                </div>
+                <div class="form-group">
+                  <label for="cfg-dedup-sec">Intervalo Anti-Duplicidade (s)</label>
+                  <input id="cfg-dedup-sec" type="number" step="0.5" min="0" max="30" value="1.5" />
+                </div>
+              </div>
+              <div class="two-input-row">
+                <div class="form-group">
+                  <label for="cfg-templates-dir">Pasta Raiz de Templates</label>
+                  <input id="cfg-templates-dir" type="text" value="templates" />
+                </div>
+                <div class="form-group">
+                  <label for="cfg-image-format">Formato do Recorte</label>
+                  <select id="cfg-image-format">
+                    <option value="png">PNG (Sem perda — Recomendado)</option>
+                    <option value="jpg">JPG (Compacto)</option>
+                  </select>
+                </div>
+              </div>
+              <label class="checkbox-inline">
+                <input id="cfg-auto-upscale" type="checkbox" checked />
+                <span>Auto-Upscaling + Realce para vídeos de baixa resolução (ex: 240×192)</span>
+              </label>
+              <label class="checkbox-inline">
+                <input id="cfg-blur-filter" type="checkbox" checked />
+                <span>Filtro anti-blur (evita frames borrados por movimento rápido)</span>
+              </label>
+              <label class="checkbox-inline">
+                <input id="cfg-export-yolo-default" type="checkbox" />
+                <span>Ativar exportação YOLO (.txt) por padrão ao gerar templates</span>
+              </label>
+              <button id="btn-save-settings" class="btn btn-success">💾 Salvar Todas as Configurações</button>
+            </div>
+          </div>
+
+          <!-- Card 4: Active Directory & Auto-Updater GitHub -->
+          <div class="card">
+            <div class="card-title-icon">🛡️ <h3>Active Directory (Grupo IBOPE)</h3></div>
+            <div class="stack-form">
+              <div class="two-input-row">
+                <div class="form-group">
+                  <label for="cfg-ldap-domain">Domínio</label>
+                  <input id="cfg-ldap-domain" type="text" value="grupoibope.corp" />
+                </div>
+                <div class="form-group">
+                  <label for="cfg-ldap-server">DC Primário</label>
+                  <input id="cfg-ldap-server" type="text" value="10.1.0.1" />
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="cfg-ldap-basedn">Base DN</label>
+                <input id="cfg-ldap-basedn" type="text" value="OU=Users Accounts,OU=KIM Users,DC=grupoibope,DC=corp" />
+              </div>
+              <div class="btn-row">
+                <button id="btn-save-ldap" class="btn btn-secondary btn-sm">Salvar AD</button>
+                <button id="btn-test-ldap" class="btn btn-primary btn-sm">🔌 Testar Conexão AD</button>
+              </div>
+              <div id="ldap-test-result" class="inline-alert hidden"></div>
+            </div>
+
+            <hr class="divider" />
+            <div class="card-title-icon">🚀 <h3>Atualização Remota (GitHub)</h3></div>
+            <div class="stack-form">
+              <div class="form-group">
+                <label for="cfg-github-repo">Repositório GitHub (owner/repo)</label>
+                <input id="cfg-github-repo" type="text" value="CleberSGoncalves/Extractor_Template" />
+              </div>
+              <div id="updater-status-box" class="updater-box">
+                <div>Versão instalada: <strong id="upd-cur-ver">v1.0.0</strong></div>
+                <div id="upd-msg" class="muted small">Clique em verificar para consultar o GitHub.</div>
+              </div>
+              <div class="btn-row">
+                <button id="btn-check-update" class="btn btn-secondary btn-sm">🔄 Verificar Atualizações</button>
+                <button id="btn-apply-update" class="btn btn-success btn-sm hidden">⬇️ Baixar e Atualizar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== MODAL 1: ESTIMATIVA DE CUSTO & VANTAGENS GEMINI ==================== -->
+  <div id="modal-gemini-estimate" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <h3>✨ Confirmar Processamento com IA Gemini</h3>
+        <button class="btn-icon modal-close" data-close="modal-gemini-estimate">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="cost-hero">
+          <div class="cost-card">
+            <span>Custo Estimado (USD)</span>
+            <strong id="est-cost-usd">$0.0000</strong>
+          </div>
+          <div class="cost-card accent">
+            <span>Custo Estimado (BRL)</span>
+            <strong id="est-cost-brl">R$ 0,00</strong>
+          </div>
+          <div class="cost-card">
+            <span>Frames Enviados</span>
+            <strong id="est-frames">0</strong>
+          </div>
+        </div>
+        <p id="est-note" class="muted small" style="margin-bottom:12px;"></p>
+        <div class="est-details-row">
+          <span>Modelo: <strong id="est-model">gemini-2.5-flash</strong></span>
+          <span>Chamadas API: <strong id="est-calls">0</strong></span>
+          <span>Tokens: <strong id="est-tokens">0</strong></span>
+        </div>
+        <h4 style="margin-top:14px;">Por que usar a extração via Gemini?</h4>
+        <ul id="est-advantages-list" class="advantages-list"></ul>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-est-use-local" class="btn btn-secondary">Usar Motor Local (Gratuito)</button>
+        <button id="btn-est-confirm" class="btn btn-primary">✨ Confirmar e Processar com IA</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 2: INSPETOR DE FRAME + AJUSTE DE RECORTE ==================== -->
+  <div id="modal-frame-inspector" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-xl">
+      <div class="modal-header">
+        <div>
+          <h3 id="insp-title">Inspetor de Frame</h3>
+          <p id="insp-subtitle" class="muted small"></p>
+        </div>
+        <button class="btn-icon modal-close" data-close="modal-frame-inspector">✕</button>
+      </div>
+      <div class="modal-body inspector-body">
+        <div class="inspector-canvas-wrap">
+          <canvas id="inspector-canvas"></canvas>
+          <div class="inspector-hint">
+            💡 Dica: clique e arraste sobre o frame para ajustar manualmente a área exata do recorte da marca.
+          </div>
+        </div>
+        <div class="inspector-side">
+          <div class="insp-metric"><span>Marca</span><strong id="insp-brand">-</strong></div>
+          <div class="insp-metric"><span>Confiabilidade</span><strong id="insp-conf">-</strong></div>
+          <div class="insp-metric"><span>Timestamp</span><strong id="insp-time">-</strong></div>
+          <div class="insp-metric"><span>Motor / Origem</span><strong id="insp-method">-</strong></div>
+          <div class="insp-metric"><span>Coordenadas</span><strong id="insp-box" class="mono">-</strong></div>
+          <hr class="divider" />
+          <label class="checkbox-inline">
+            <input id="insp-approved-chk" type="checkbox" checked />
+            <span>Aprovado para gerar template</span>
+          </label>
+          <button id="btn-insp-jump" class="btn btn-secondary btn-block">🎯 Ir para este segundo no Player</button>
+          <button id="btn-insp-save" class="btn btn-primary btn-block">💾 Salvar Ajuste do Recorte</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 3: NAVEGADOR DE VÍDEOS DO SERVIDOR ==================== -->
+  <div id="modal-server-browser" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3>🌐 Selecionar Vídeo do Servidor</h3>
+          <p id="srv-browser-path" class="muted small mono"></p>
+        </div>
+        <button class="btn-icon modal-close" data-close="modal-server-browser">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="btn-row" style="margin-bottom:12px;">
+          <button id="btn-srv-up" class="btn btn-secondary btn-sm" disabled>⬆️ Subir Pasta</button>
+          <input id="srv-browser-search" type="text" class="search-input" style="flex:1;" placeholder="Pesquisar vídeo ou pasta..." />
+          <button id="btn-srv-refresh" class="btn btn-ghost btn-sm">🔄</button>
+        </div>
+        <div id="srv-browser-list" class="server-file-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 4: VISUALIZADOR DE TEMPLATE CRIADO ==================== -->
+  <div id="modal-template-view" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="tpl-view-title">Detalhes do Template</h3>
+          <p id="tpl-view-meta" class="muted small"></p>
+        </div>
+        <button class="btn-icon modal-close" data-close="modal-template-view">✕</button>
+      </div>
+      <div class="modal-body tpl-compare-grid">
+        <div class="tpl-compare-box">
+          <h4>Recorte Gerado</h4>
+          <img id="tpl-view-crop" alt="Recorte" />
+        </div>
+        <div class="tpl-compare-box">
+          <h4>Frame Original de Origem</h4>
+          <img id="tpl-view-frame" alt="Frame Original" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-tpl-promote" class="btn btn-secondary">⭐ Usar como Logo de Referência</button>
+        <button id="btn-tpl-delete-item" class="btn btn-danger">🗑️ Excluir Recorte</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

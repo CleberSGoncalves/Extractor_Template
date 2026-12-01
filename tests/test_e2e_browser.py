@@ -1,0 +1,195 @@
+"""Teste E2E em navegador Chromium real (Playwright) validando toda a UI e zero erros de console."""
+from __future__ import annotations
+
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _find_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _make_video(path: Path) -> None:
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    writer = cv2.VideoWriter(str(path), fourcc, 10, (640, 360))
+    for i in range(30):
+        frame = np.zeros((360, 640, 3), dtype=np.uint8)
+        frame[:, :] = (32, 105, 38)
+        cv2.rectangle(frame, (0, 0), (640, 120), (18, 22, 32), -1)
+        if i < 15:
+            cv2.rectangle(frame, (70, 32), (570, 102), (255, 255, 255), -1)
+            cv2.putText(frame, "HAVAIANAS", (120, 86), cv2.FONT_HERSHEY_SIMPLEX, 2.0, (20, 25, 210), 5, cv2.LINE_AA)
+        else:
+            cv2.rectangle(frame, (45, 32), (295, 102), (0, 115, 255), -1)
+            cv2.putText(frame, "ITAU", (95, 86), cv2.FONT_HERSHEY_SIMPLEX, 1.9, (255, 255, 255), 5, cv2.LINE_AA)
+            cv2.rectangle(frame, (325, 32), (605, 102), (255, 255, 255), -1)
+            cv2.putText(frame, "HAVAIANAS", (340, 82), cv2.FONT_HERSHEY_SIMPLEX, 1.25, (20, 25, 210), 4, cv2.LINE_AA)
+        cv2.circle(frame, (80 + i * 16, 250), 16, (255, 255, 255), -1)
+        writer.write(frame)
+    writer.release()
+
+
+def run_e2e(screenshot_dir: Path | None = None) -> None:
+    tmp_dir = Path(tempfile.mkdtemp(prefix="et_e2e_"))
+    srv_folder = tmp_dir / "servidor_repucom"
+    srv_folder.mkdir()
+    _make_video(srv_folder / "jogo_brasileirao_teste.mp4")
+
+    port = _find_port()
+    venv_py = ROOT / ".venv" / "Scripts" / "python.exe"
+    py_exe = str(venv_py if venv_py.exists() else Path(sys.executable))
+
+    # Inicia servidor isolado usando base_dir temporário para não poluir dados reais do usuário
+    runner_code = (
+        f"import sys; sys.path.insert(0, r'{ROOT}'); "
+        f"from pathlib import Path; import uvicorn; from app.api.server import create_app; "
+        f"app = create_app(base_dir=Path(r'{tmp_dir}')); "
+        f"uvicorn.run(app, host='127.0.0.1', port={port}, log_level='error')"
+    )
+    proc = subprocess.Popen([py_exe, "-c", runner_code], cwd=str(ROOT))
+
+    # Aguarda servidor subir
+    url = f"http://127.0.0.1:{port}"
+    ready = False
+    for _ in range(60):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                ready = True
+                break
+        except OSError:
+            time.sleep(0.2)
+    assert ready, "Servidor de teste E2E não iniciou."
+
+    console_errors: list[str] = []
+    page_errors: list[str] = []
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context(viewport={"width": 1440, "height": 900})
+            page = context.new_page()
+            page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+            page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+            # 1) Tela de Login
+            page.goto(url, wait_until="networkidle")
+            page.wait_for_selector("#login-form")
+            if screenshot_dir:
+                page.screenshot(path=str(screenshot_dir / "01_login.png"))
+
+            page.fill("#login-username", "admin")
+            page.fill("#login-password", "Ibope@2026")
+            page.click("#login-submit-btn")
+            page.wait_for_selector("#app-shell:not(.hidden)", timeout=10000)
+
+            # Botão servidor e Gemini devem começar bloqueados
+            assert page.is_disabled("#btn-load-server"), "Botão servidor deveria iniciar bloqueado!"
+            assert page.is_disabled("#eng-gemini"), "Gemini deveria iniciar bloqueado!"
+
+            # 2) Aba Cadastro de Marcas: cadastra Havaianas e Itaú
+            page.click('.nav-tab[data-tab="brands"]')
+            page.wait_for_selector("#brand-name-input")
+            page.fill("#brand-name-input", "Havaianas")
+            page.click('#brand-create-form button[type="submit"]')
+            page.wait_for_timeout(400)
+
+            page.fill("#brand-name-input", "Itaú")
+            page.fill("#brand-aliases-input", "Itau")
+            page.click('#brand-create-form button[type="submit"]')
+            page.wait_for_selector("text=Havaianas")
+            page.wait_for_selector("text=Itaú")
+
+            # 3) Aba Configurações: testa permissão real do servidor
+            page.click('.nav-tab[data-tab="settings"]')
+            page.wait_for_selector("#cfg-server-path")
+            page.fill("#cfg-server-path", str(srv_folder))
+            page.click("#btn-test-server")
+            page.wait_for_selector("#server-test-result.success", timeout=10000)
+            if screenshot_dir:
+                page.screenshot(path=str(screenshot_dir / "02_settings_server_ok.png"))
+
+            # 4) Volta para Processamento de Vídeo -> botão Carregar do Servidor agora liberado!
+            page.click('.nav-tab[data-tab="process"]')
+            assert not page.is_disabled("#btn-load-server"), "Botão Carregar do Servidor deveria estar habilitado!"
+
+            # Abre Navegador do Servidor e carrega o vídeo
+            page.click("#btn-load-server")
+            page.wait_for_selector("text=jogo_brasileirao_teste.mp4", timeout=8000)
+            page.click("text=jogo_brasileirao_teste.mp4")
+            page.wait_for_selector("#modal-server-browser.hidden", state="attached", timeout=8000)
+            page.wait_for_selector("text=jogo_brasileirao_teste.mp4")
+
+            # Seleciona todas as marcas (Havaianas + Itaú) e inicia varredura
+            page.click("#btn-select-all-brands")
+            page.click("#btn-start-scan")
+
+            # Aguarda conclusão da varredura em tempo real
+            page.wait_for_selector("#scan-state-badge.completed", timeout=45000)
+            det_count = int(page.text_content("#detections-count-badge") or "0")
+            assert det_count >= 2, f"Esperava >=2 detecções na UI, obteve {det_count}"
+            if screenshot_dir:
+                page.screenshot(path=str(screenshot_dir / "03_process_completed.png"))
+
+            # Abre Inspetor de Frame na 1ª detecção
+            page.locator(".det-open-btn").first.click()
+            page.wait_for_selector("#modal-frame-inspector:not(.hidden)")
+            page.wait_for_timeout(400)
+            if screenshot_dir:
+                page.screenshot(path=str(screenshot_dir / "04_frame_inspector.png"))
+            page.click('#modal-frame-inspector .modal-close')
+
+            # Marca YOLO e clica em Gerar Templates
+            page.check("#chk-export-yolo")
+            page.click("#btn-generate-templates")
+            page.wait_for_timeout(1200)
+
+            # 5) Aba Consulta de Templates -> valida pastas e imagens renderizadas
+            page.click('.nav-tab[data-tab="templates"]')
+            page.wait_for_selector(".batch-row", timeout=8000)
+            page.wait_for_selector(".tpl-card img", timeout=8000)
+            img_ok = page.evaluate(
+                "() => Array.from(document.querySelectorAll('.tpl-card img')).every(i => i.complete && i.naturalWidth > 0)"
+            )
+            assert img_ok, "Imagens dos templates não renderizaram corretamente!"
+            if screenshot_dir:
+                page.screenshot(path=str(screenshot_dir / "05_templates_gallery.png"))
+
+            # 6) Aba Logs -> confirma eventos registrados
+            page.click('.nav-tab[data-tab="logs"]')
+            page.wait_for_selector(".log-line", timeout=5000)
+            log_lines = page.locator(".log-line").count()
+            assert log_lines >= 5, f"Poucos logs exibidos: {log_lines}"
+
+            browser.close()
+
+        assert not page_errors, f"Erros JS não tratados na página: {page_errors}"
+        assert not console_errors, f"Erros no console do navegador: {console_errors}"
+        print(f"[E2E OK] Fluxo completo validado! Detecções={det_count}, Logs={log_lines}, ConsoleErrors=0")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    shot_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    if shot_dir:
+        shot_dir.mkdir(parents=True, exist_ok=True)
+    run_e2e(screenshot_dir=shot_dir)

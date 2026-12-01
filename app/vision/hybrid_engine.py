@@ -1,0 +1,713 @@
+"""Orquestrador em tempo real da varredura multi-marca (Local / Híbrido / Gemini Vision)."""
+from __future__ import annotations
+
+import base64
+import shutil
+import threading
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
+
+from app.core.config_manager import ConfigManager
+from app.core.database import Database
+from app.core.log_manager import LogManager
+from app.vision.gemini_detector import GeminiBrandDetector
+from app.vision.local_detector import LocalBrandDetector
+from app.vision.video_pipeline import (
+    clamp_box,
+    compute_dhash,
+    compute_scene_delta,
+    compute_sharpness,
+    enhance_frame_for_detection,
+    format_timestamp,
+    hamming_distance,
+    probe_video_metadata,
+)
+
+
+def _hex_to_bgr(hex_color: str) -> Tuple[int, int, int]:
+    h = (hex_color or "#06B6D4").lstrip("#")
+    if len(h) != 6:
+        return (212, 182, 6)
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return (b, g, r)
+
+
+def draw_detections_overlay(
+    frame_bgr: np.ndarray, detections: List[Dict[str, Any]], scan_pct: float = 0.0
+) -> np.ndarray:
+    """Desenha bounding boxes, rótulo da marca + confiança % e linha sutil de varredura."""
+    canvas = frame_bgr.copy()
+    fh, fw = canvas.shape[:2]
+    # Garante visualização legível mesmo em vídeo proxy 240x192
+    scale = 1.0
+    if fw < 640:
+        scale = 640.0 / float(max(1, fw))
+        canvas = cv2.resize(canvas, (640, max(1, int(round(fh * scale)))), interpolation=cv2.INTER_CUBIC)
+    elif fw > 960:
+        scale = 960.0 / float(fw)
+        canvas = cv2.resize(canvas, (960, max(1, int(round(fh * scale)))), interpolation=cv2.INTER_AREA)
+
+    ch, cw = canvas.shape[:2]
+    # Linha horizontal sutil de varredura
+    scan_y = int((scan_pct % 100.0) / 100.0 * ch)
+    cv2.line(canvas, (0, scan_y), (cw, scan_y), (212, 182, 6), 1, cv2.LINE_AA)
+
+    for det in detections:
+        x1, y1, x2, y2 = [int(round(v * scale)) for v in det["box"]]
+        color = _hex_to_bgr(det.get("color", "#06B6D4"))
+        cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
+        label = f"{det['brand_name']} {int(round(det['confidence']))}%"
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
+        ly = max(th + 8, y1)
+        cv2.rectangle(canvas, (x1, ly - th - 8), (x1 + tw + 10, ly), color, -1)
+        cv2.putText(
+            canvas,
+            label,
+            (x1 + 5, ly - 5),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
+            (10, 15, 25),
+            2,
+            cv2.LINE_AA,
+        )
+    return canvas
+
+
+class HybridScanEngine:
+    """Gerencia o processamento de vídeo ativo, pausa/retomada, streaming ao vivo e detecções."""
+
+    def __init__(
+        self,
+        config: ConfigManager,
+        db: Database,
+        logger: LogManager,
+        local_detector: LocalBrandDetector,
+        gemini_detector: GeminiBrandDetector,
+        event_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ):
+        self.config = config
+        self.db = db
+        self.logger = logger
+        self.local_detector = local_detector
+        self.gemini_detector = gemini_detector
+        self._emit = event_callback or (lambda evt: None)
+
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._pause_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+        self._job_id: str = ""
+        self._state: str = "idle"  # idle | running | paused | completed | cancelled | error
+        self._video_meta: Dict[str, Any] = {}
+        self._engine_mode: str = "local"
+        self._brands: List[Dict[str, Any]] = []
+        self._detections: List[Dict[str, Any]] = []
+        self._progress: Dict[str, Any] = {
+            "percent": 0.0,
+            "current_sec": 0.0,
+            "current_time": "00:00",
+            "frames_analyzed": 0,
+            "total_estimated_samples": 0,
+            "eta_sec": 0,
+            "brand_counts": {},
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "message": "Pronto para iniciar.",
+        }
+        self._job_cache_dir: Optional[Path] = None
+
+    def set_event_callback(self, callback: Callable[[Dict[str, Any]], None]) -> None:
+        self._emit = callback
+
+    def get_snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "job_id": self._job_id,
+                "state": self._state,
+                "engine_mode": self._engine_mode,
+                "video_meta": dict(self._video_meta),
+                "brands": list(self._brands),
+                "progress": dict(self._progress),
+                "detections": [self._public_detection(d) for d in self._detections],
+            }
+
+    @staticmethod
+    def _public_detection(d: Dict[str, Any]) -> Dict[str, Any]:
+        out = dict(d)
+        out.pop("frame_file", None)
+        out.pop("thumb_file", None)
+        return out
+
+    def get_detection_by_id(self, det_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            for d in self._detections:
+                if d["id"] == det_id:
+                    return dict(d)
+        return None
+
+    def update_detection(
+        self,
+        det_id: str,
+        approved: Optional[bool] = None,
+        box: Optional[List[int]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Permite aprovar/reprovar ou ajustar manualmente a bounding box antes de gerar o template."""
+        with self._lock:
+            for d in self._detections:
+                if d["id"] == det_id:
+                    if approved is not None:
+                        d["approved"] = bool(approved)
+                    if box and len(box) == 4:
+                        fw = int(d.get("frame_width", 1))
+                        fh = int(d.get("frame_height", 1))
+                        new_box = list(clamp_box((int(box[0]), int(box[1]), int(box[2]), int(box[3])), fw, fh))
+                        d["box"] = new_box
+                        d["manually_adjusted"] = True
+                        # Atualiza thumbnail recortada
+                        self._refresh_detection_thumb(d)
+                    return self._public_detection(d)
+        return None
+
+    def _refresh_detection_thumb(self, d: Dict[str, Any]) -> None:
+        try:
+            frame_p = Path(d.get("frame_file", ""))
+            thumb_p = Path(d.get("thumb_file", ""))
+            if not frame_p.exists() or not thumb_p:
+                return
+            img = cv2.imread(str(frame_p))
+            if img is None:
+                return
+            x1, y1, x2, y2 = clamp_box(tuple(d["box"]), img.shape[1], img.shape[0], padding_pct=10)
+            crop = img[y1:y2, x1:x2]
+            if crop.size > 0:
+                cv2.imwrite(str(thumb_p), crop, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+        except Exception:
+            pass
+
+    def get_approved_detections(self, det_ids: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        with self._lock:
+            if det_ids is not None:
+                id_set = set(det_ids)
+                return [dict(d) for d in self._detections if d["id"] in id_set]
+            return [dict(d) for d in self._detections if d.get("approved", True)]
+
+    def select_best_detections(self, max_per_brand: int = 12, min_confidence: float = 0.0) -> Dict[str, Any]:
+        """Seleciona automaticamente os melhores frames (mais nítidos + confiáveis + diversos no tempo)."""
+        with self._lock:
+            by_brand: Dict[int, List[Dict[str, Any]]] = {}
+            for d in self._detections:
+                d["approved"] = False
+                if d["confidence"] >= min_confidence:
+                    by_brand.setdefault(d["brand_id"], []).append(d)
+
+            selected_count = 0
+            for _, items in by_brand.items():
+                # Ranqueia combinando confiança e nitidez normalizada
+                ranked = sorted(
+                    items,
+                    key=lambda x: (x["confidence"] * 0.72 + min(100.0, x.get("sharpness", 0.0) / 2.5) * 0.28),
+                    reverse=True,
+                )
+                chosen: List[Dict[str, Any]] = []
+                for cand in ranked:
+                    if len(chosen) >= max_per_brand:
+                        break
+                    # Garante diversidade temporal (>= 3s de distância quando possível)
+                    if any(abs(cand["timestamp_sec"] - c["timestamp_sec"]) < 3.0 for c in chosen):
+                        continue
+                    cand["approved"] = True
+                    chosen.append(cand)
+                    selected_count += 1
+            return {
+                "selected_count": selected_count,
+                "detections": [self._public_detection(d) for d in self._detections],
+            }
+
+    def start_scan(
+        self,
+        video_path: str,
+        source_type: str,
+        brands: List[Dict[str, Any]],
+        engine_mode: str,
+        user: str,
+        sample_fps_override: Optional[float] = None,
+        min_conf_override: Optional[float] = None,
+        max_duration_sec: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        with self._lock:
+            if self._state in ("running", "paused"):
+                raise RuntimeError("Já existe um processamento em andamento. Pare-o antes de iniciar outro.")
+            if not brands:
+                raise ValueError("Selecione pelo menos uma marca para processar.")
+            if engine_mode in ("gemini", "hybrid") and not self.config.is_gemini_ready():
+                raise ValueError("Chave API do Google Gemini não está configurada e testada nas Configurações.")
+
+            video_meta = probe_video_metadata(video_path)
+            self._job_id = uuid.uuid4().hex[:12]
+            self._state = "running"
+            self._video_meta = video_meta
+            self._engine_mode = engine_mode
+            self._brands = list(brands)
+            self._detections = []
+            self._stop_event.clear()
+            self._pause_event.clear()
+
+            # Limpa caches antigos (mantém últimos 2 jobs)
+            self._cleanup_old_caches()
+            self._job_cache_dir = self.config.cache_dir / f"job_{self._job_id}"
+            self._job_cache_dir.mkdir(parents=True, exist_ok=True)
+
+            self._progress = {
+                "percent": 0.0,
+                "current_sec": 0.0,
+                "current_time": "00:00",
+                "frames_analyzed": 0,
+                "total_estimated_samples": 0,
+                "eta_sec": 0,
+                "brand_counts": {b["name"]: 0 for b in brands},
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "message": "Iniciando leitura do vídeo...",
+            }
+
+            self.db.save_job(
+                {
+                    "id": self._job_id,
+                    "video_name": video_meta["name"],
+                    "video_path": video_meta["path"],
+                    "source_type": source_type,
+                    "brands": [b["name"] for b in brands],
+                    "engine_mode": engine_mode,
+                    "status": "running",
+                    "created_by": user,
+                }
+            )
+
+            self._thread = threading.Thread(
+                target=self._run_worker,
+                args=(video_meta, brands, engine_mode, user, sample_fps_override, min_conf_override, max_duration_sec),
+                daemon=True,
+            )
+            self._thread.start()
+            return self.get_snapshot()
+
+    def pause(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._state == "running":
+                self._pause_event.set()
+                self._state = "paused"
+                self._progress["message"] = "Processamento pausado pelo usuário."
+                self._emit({"type": "scan_status", "state": "paused", "progress": dict(self._progress)})
+            return self.get_snapshot()
+
+    def resume(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._state == "paused":
+                self._pause_event.clear()
+                self._state = "running"
+                self._progress["message"] = "Processamento retomado."
+                self._emit({"type": "scan_status", "state": "running", "progress": dict(self._progress)})
+            return self.get_snapshot()
+
+    def cancel(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._state in ("running", "paused"):
+                self._stop_event.set()
+                self._pause_event.clear()
+                self._state = "cancelled"
+                self._progress["message"] = "Cancelando processamento..."
+                self._emit({"type": "scan_status", "state": "cancelled", "progress": dict(self._progress)})
+            return self.get_snapshot()
+
+    def _cleanup_old_caches(self) -> None:
+        try:
+            dirs = sorted(
+                [p for p in self.config.cache_dir.glob("job_*") if p.is_dir()],
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            for old in dirs[2:]:
+                shutil.rmtree(old, ignore_errors=True)
+        except Exception:
+            pass
+
+    def _run_worker(
+        self,
+        video_meta: Dict[str, Any],
+        brands: List[Dict[str, Any]],
+        engine_mode: str,
+        user: str,
+        sample_fps_override: Optional[float],
+        min_conf_override: Optional[float],
+        max_duration_sec: Optional[float],
+    ) -> None:
+        settings = self.config.get_settings()
+        proc = settings.get("processing", {})
+        gem = settings.get("gemini", {})
+
+        sample_fps = float(sample_fps_override if sample_fps_override is not None else proc.get("sample_fps", 1.0))
+        sample_fps = max(0.1, min(5.0, sample_fps))
+        min_conf = float(min_conf_override if min_conf_override is not None else proc.get("min_confidence", 55))
+        dedup_interval = float(proc.get("dedup_interval_sec", 1.5))
+        dedup_hash_thr = int(proc.get("dedup_hash_threshold", 8))
+        enable_blur = bool(proc.get("enable_blur_filter", True))
+        blur_thr = float(proc.get("blur_threshold", 22.0))
+        enable_upscale = bool(proc.get("enable_auto_upscale", True))
+        upscale_min_h = int(proc.get("upscale_min_height", 480))
+
+        gem_batch_size = max(1, int(gem.get("batch_size", 4)))
+        gem_max_frames = max(1, int(gem.get("max_frames_per_run", 180)))
+        hybrid_low = float(gem.get("hybrid_low_conf", 40))
+        hybrid_high = float(gem.get("hybrid_high_conf", 78))
+
+        brand_names_str = ", ".join(b["name"] for b in brands)
+        self.logger.log(
+            f"Varredura iniciada: '{video_meta['name']}' | Marcas: [{brand_names_str}] | Motor: {engine_mode.upper()} | {sample_fps} fps.",
+            "INFO",
+            "SCAN",
+            user=user,
+        )
+
+        cap = cv2.VideoCapture(video_meta["path"])
+        if not cap.isOpened():
+            self._finish_with_error("Não foi possível abrir o vídeo para leitura.", user)
+            return
+
+        start_wall = time.time()
+        vid_fps = float(video_meta["fps"] or 25.0)
+        total_frames = int(video_meta["total_frames"] or 0)
+        effective_duration = float(video_meta["duration_sec"] or 0.0)
+        if max_duration_sec and max_duration_sec > 0:
+            effective_duration = min(effective_duration, float(max_duration_sec))
+        max_frame_idx = int(effective_duration * vid_fps) if effective_duration > 0 else total_frames
+        step_frames = max(1, int(round(vid_fps / sample_fps)))
+        est_samples = max(1, int(max_frame_idx / step_frames))
+
+        with self._lock:
+            self._progress["total_estimated_samples"] = est_samples
+
+        prev_dhash: Optional[int] = None
+        prev_hist: Optional[np.ndarray] = None
+        last_brand_ts: Dict[int, float] = {}
+        gemini_queue: List[Tuple[int, float, np.ndarray, float]] = []
+        gemini_frames_sent = 0
+        analyzed_count = 0
+        last_preview_emit = 0.0
+
+        try:
+            frame_idx = 0
+            while frame_idx < max_frame_idx and not self._stop_event.is_set():
+                # Suporte a pausa
+                while self._pause_event.is_set() and not self._stop_event.is_set():
+                    time.sleep(0.15)
+                if self._stop_event.is_set():
+                    break
+
+                cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
+                ok, frame_bgr = cap.read()
+                if not ok or frame_bgr is None:
+                    break
+
+                ts_sec = frame_idx / vid_fps
+                analyzed_count += 1
+                pct = min(99.0, (frame_idx / float(max(1, max_frame_idx))) * 100.0)
+
+                # Deduplicação por cena/dHash (evita reprocessar frames congelados)
+                cur_hash = compute_dhash(frame_bgr)
+                scene_delta, prev_hist = compute_scene_delta(prev_hist, frame_bgr)
+                if prev_dhash is not None and scene_delta < 0.22 and hamming_distance(cur_hash, prev_dhash) <= dedup_hash_thr:
+                    frame_idx += step_frames
+                    self._emit_progress_if_due(
+                        frame_bgr, [], pct, ts_sec, analyzed_count, est_samples, start_wall, last_preview_emit, force=False
+                    )
+                    continue
+                prev_dhash = cur_hash
+
+                # Mede nitidez e pula frames extremamente borrados (exceto se vídeo for muito baixo res)
+                sharpness = compute_sharpness(frame_bgr)
+                if enable_blur and not video_meta.get("is_low_res_proxy") and sharpness < blur_thr:
+                    frame_idx += step_frames
+                    continue
+
+                # Auto-upscaling para vídeos proxy (ex: 240x192)
+                work_frame, up_scale = enhance_frame_for_detection(
+                    frame_bgr, enable_auto_upscale=enable_upscale, upscale_min_height=upscale_min_h
+                )
+
+                frame_detections: List[Dict[str, Any]] = []
+
+                if engine_mode == "local":
+                    dets = self.local_detector.detect_frame(work_frame, brands, min_confidence=min_conf)
+                    frame_detections = self._rescale_boxes(dets, up_scale, frame_bgr.shape[1], frame_bgr.shape[0])
+                elif engine_mode == "hybrid":
+                    # Local roda com threshold mais baixo para capturar candidatos incertos
+                    dets_raw = self.local_detector.detect_frame(work_frame, brands, min_confidence=hybrid_low)
+                    dets_scaled = self._rescale_boxes(dets_raw, up_scale, frame_bgr.shape[1], frame_bgr.shape[0])
+                    confident = [d for d in dets_scaled if d["confidence"] >= max(min_conf, hybrid_high)]
+                    uncertain = [d for d in dets_scaled if d["confidence"] < max(min_conf, hybrid_high)]
+                    frame_detections = confident
+                    # Envia ao Gemini frames com detecção incerta OU cortes fortes de cena (para pegar logos sem texto)
+                    if gemini_frames_sent < gem_max_frames and (uncertain or scene_delta >= 0.45):
+                        gemini_queue.append((frame_idx, ts_sec, work_frame.copy(), up_scale))
+                elif engine_mode == "gemini":
+                    if gemini_frames_sent < gem_max_frames:
+                        gemini_queue.append((frame_idx, ts_sec, work_frame.copy(), up_scale))
+
+                # Persiste detecções locais imediatas
+                if frame_detections:
+                    self._register_detections(
+                        frame_bgr, frame_idx, ts_sec, sharpness, frame_detections, last_brand_ts, dedup_interval
+                    )
+
+                # Despacha lote para o Gemini quando completar batch_size
+                if len(gemini_queue) >= gem_batch_size and gemini_frames_sent < gem_max_frames:
+                    sent = self._flush_gemini_batch(
+                        gemini_queue, brands, min_conf, last_brand_ts, dedup_interval, user
+                    )
+                    gemini_frames_sent += sent
+                    gemini_queue.clear()
+
+                now_wall = time.time()
+                if now_wall - last_preview_emit >= 0.35 or frame_detections:
+                    self._emit_progress_if_due(
+                        frame_bgr, frame_detections, pct, ts_sec, analyzed_count, est_samples, start_wall, last_preview_emit, force=True
+                    )
+                    last_preview_emit = now_wall
+
+                frame_idx += step_frames
+
+            # Despacha restante da fila Gemini
+            if gemini_queue and not self._stop_event.is_set():
+                gemini_frames_sent += self._flush_gemini_batch(
+                    gemini_queue, brands, min_conf, last_brand_ts, dedup_interval, user
+                )
+                gemini_queue.clear()
+
+            cap.release()
+
+            with self._lock:
+                final_state = "cancelled" if self._stop_event.is_set() else "completed"
+                self._state = final_state
+                self._progress["percent"] = 100.0 if final_state == "completed" else self._progress["percent"]
+                self._progress["eta_sec"] = 0
+                det_total = len(self._detections)
+                self._progress["message"] = (
+                    f"Varredura concluída! {det_total} aparição(ões) localizada(s) em {analyzed_count} frames analisados."
+                    if final_state == "completed"
+                    else f"Varredura cancelada pelo usuário ({det_total} aparições mantidas)."
+                )
+                self.db.save_job(
+                    {
+                        "id": self._job_id,
+                        "video_name": video_meta["name"],
+                        "video_path": video_meta["path"],
+                        "source_type": "local",
+                        "brands": [b["name"] for b in brands],
+                        "engine_mode": engine_mode,
+                        "status": final_state,
+                        "frames_analyzed": analyzed_count,
+                        "detections_count": det_total,
+                        "created_by": user,
+                        "finished_at": datetime.now().isoformat(timespec="seconds"),
+                    }
+                )
+                self._emit(
+                    {
+                        "type": "scan_complete",
+                        "state": final_state,
+                        "progress": dict(self._progress),
+                        "detections_count": det_total,
+                    }
+                )
+
+            self.logger.log(self._progress["message"], "SUCCESS" if final_state == "completed" else "WARNING", "SCAN", user=user)
+        except Exception as exc:
+            try:
+                cap.release()
+            except Exception:
+                pass
+            self._finish_with_error(f"Erro durante processamento do vídeo: {exc}", user)
+
+    def _flush_gemini_batch(
+        self,
+        queue_items: List[Tuple[int, float, np.ndarray, float]],
+        brands: List[Dict[str, Any]],
+        min_conf: float,
+        last_brand_ts: Dict[int, float],
+        dedup_interval: float,
+        user: str,
+    ) -> int:
+        payload = [(fidx, ts, img) for (fidx, ts, img, _) in queue_items]
+        try:
+            res_map, usage = self.gemini_detector.detect_frames_batch(payload, brands, min_confidence=min_conf)
+            with self._lock:
+                self._progress["tokens_in"] += usage.get("tokens_in", 0)
+                self._progress["tokens_out"] += usage.get("tokens_out", 0)
+            for fidx, ts, img, up_scale in queue_items:
+                dets = res_map.get(fidx, [])
+                if dets:
+                    sharp = compute_sharpness(img)
+                    self._register_detections(img, fidx, ts, sharp, dets, last_brand_ts, dedup_interval)
+            return len(queue_items)
+        except Exception as exc:
+            self.logger.log(f"Aviso na chamada Gemini Vision: {exc}", "WARNING", "AI", user=user)
+            return len(queue_items)
+
+    @staticmethod
+    def _rescale_boxes(
+        dets: List[Dict[str, Any]], up_scale: float, orig_w: int, orig_h: int
+    ) -> List[Dict[str, Any]]:
+        if up_scale == 1.0:
+            return dets
+        out = []
+        for d in dets:
+            nd = dict(d)
+            bx = d["box"]
+            nd["box"] = clamp_box(
+                (
+                    int(round(bx[0] / up_scale)),
+                    int(round(bx[1] / up_scale)),
+                    int(round(bx[2] / up_scale)),
+                    int(round(bx[3] / up_scale)),
+                ),
+                orig_w,
+                orig_h,
+            )
+            out.append(nd)
+        return out
+
+    def _register_detections(
+        self,
+        frame_bgr: np.ndarray,
+        frame_idx: int,
+        ts_sec: float,
+        sharpness: float,
+        detections: List[Dict[str, Any]],
+        last_brand_ts: Dict[int, float],
+        dedup_interval: float,
+    ) -> None:
+        if not self._job_cache_dir:
+            return
+        fh, fw = frame_bgr.shape[:2]
+        frame_file = self._job_cache_dir / f"frame_{frame_idx}.jpg"
+        frame_saved = False
+
+        for det in detections:
+            bid = int(det["brand_id"])
+            # Evita spam de frames idênticos para a mesma marca em intervalo curto
+            if bid in last_brand_ts and abs(ts_sec - last_brand_ts[bid]) < dedup_interval:
+                continue
+            last_brand_ts[bid] = ts_sec
+
+            if not frame_saved:
+                cv2.imwrite(str(frame_file), frame_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+                frame_saved = True
+
+            det_id = uuid.uuid4().hex[:10]
+            thumb_file = self._job_cache_dir / f"thumb_{det_id}.jpg"
+            x1, y1, x2, y2 = clamp_box(tuple(det["box"]), fw, fh, padding_pct=12)
+            crop = frame_bgr[y1:y2, x1:x2]
+            if crop.size > 0:
+                if min(crop.shape[0], crop.shape[1]) < 48:
+                    scale = 48.0 / float(max(1, min(crop.shape[0], crop.shape[1])))
+                    crop = cv2.resize(
+                        crop,
+                        (int(crop.shape[1] * scale), int(crop.shape[0] * scale)),
+                        interpolation=cv2.INTER_CUBIC,
+                    )
+                cv2.imwrite(str(thumb_file), crop, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+
+            record = {
+                "id": det_id,
+                "job_id": self._job_id,
+                "frame_idx": frame_idx,
+                "timestamp_sec": round(ts_sec, 2),
+                "timestamp_formatted": format_timestamp(ts_sec),
+                "brand_id": bid,
+                "brand_name": det["brand_name"],
+                "color": det.get("color", "#06B6D4"),
+                "box": list(det["box"]),
+                "frame_width": fw,
+                "frame_height": fh,
+                "confidence": round(float(det["confidence"]), 1),
+                "sharpness": round(float(sharpness), 1),
+                "method": det.get("method", self._engine_mode),
+                "placement": det.get("placement", ""),
+                "matched_text": det.get("matched_text", ""),
+                "approved": True,
+                "manually_adjusted": False,
+                "frame_file": str(frame_file),
+                "thumb_file": str(thumb_file),
+                "frame_url": f"/api/scan/detection/{det_id}/frame",
+                "thumb_url": f"/api/scan/detection/{det_id}/thumb",
+            }
+            with self._lock:
+                self._detections.append(record)
+                self._progress["brand_counts"][det["brand_name"]] = (
+                    self._progress["brand_counts"].get(det["brand_name"], 0) + 1
+                )
+
+            self._emit({"type": "detection_found", "detection": self._public_detection(record)})
+
+    def _emit_progress_if_due(
+        self,
+        frame_bgr: np.ndarray,
+        frame_detections: List[Dict[str, Any]],
+        pct: float,
+        ts_sec: float,
+        analyzed_count: int,
+        est_samples: int,
+        start_wall: float,
+        last_preview_emit: float,
+        force: bool,
+    ) -> None:
+        if not force and (time.time() - last_preview_emit) < 0.5:
+            return
+        elapsed = max(0.01, time.time() - start_wall)
+        rate = analyzed_count / elapsed
+        remaining_samples = max(0, est_samples - analyzed_count)
+        eta_sec = int(remaining_samples / max(0.05, rate))
+
+        preview_b64 = ""
+        try:
+            overlay = draw_detections_overlay(frame_bgr, frame_detections, scan_pct=pct * 3.0)
+            ok, buf = cv2.imencode(".jpg", overlay, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
+            if ok:
+                preview_b64 = "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
+        except Exception:
+            pass
+
+        with self._lock:
+            self._progress.update(
+                {
+                    "percent": round(pct, 1),
+                    "current_sec": round(ts_sec, 2),
+                    "current_time": format_timestamp(ts_sec),
+                    "frames_analyzed": analyzed_count,
+                    "eta_sec": eta_sec,
+                    "message": f"Varrendo {format_timestamp(ts_sec)} ({round(pct, 1)}%) • {len(self._detections)} detecções",
+                }
+            )
+            snap_prog = dict(self._progress)
+
+        self._emit(
+            {
+                "type": "scan_progress",
+                "progress": snap_prog,
+                "preview": preview_b64,
+            }
+        )
+
+    def _finish_with_error(self, message: str, user: str) -> None:
+        with self._lock:
+            self._state = "error"
+            self._progress["message"] = message
+            self._emit({"type": "scan_error", "message": message, "progress": dict(self._progress)})
+        self.logger.log(message, "ERROR", "SCAN", user=user)
