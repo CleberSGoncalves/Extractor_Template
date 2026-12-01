@@ -357,3 +357,77 @@ def test_acceleration_settings_range_and_stop_goal(client):
     assert len(snap["detections"]) == 1
     assert snap["detections"][0]["brand_name"] == "Itaú"
     assert snap["detections"][0]["timestamp_sec"] >= 1.8
+
+
+def test_auto_updater_version_check_and_sha256_integrity(tmp_path: Path, monkeypatch):
+    """Valida checagem de versão remota, download em streaming e validação SHA-256 do AutoUpdater."""
+    import hashlib
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    from app.core.auto_updater import AutoUpdater
+    from app.core.config_manager import ConfigManager
+    from app.core.log_manager import LogManager
+
+    fake_payload = b"MZ_FAKE_EXTRACTOR_V1_0_1_BINARY" * 2048
+    valid_sha = hashlib.sha256(fake_payload).hexdigest()
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/bin.exe"):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(fake_payload)))
+                self.end_headers()
+                self.wfile.write(fake_payload)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), _Handler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+
+    try:
+        cfg = ConfigManager(base_dir=tmp_path)
+        logger = LogManager(tmp_path / "logs")
+        upd = AutoUpdater(cfg, logger)
+
+        # 1) Simula resposta version.json com versão mais nova (v9.9.9)
+        class _MockResp:
+            status_code = 200
+
+            def json(self):
+                return {
+                    "version": "9.9.9",
+                    "release_notes": "Teste automatizado",
+                    "download_url": f"http://127.0.0.1:{port}/bin.exe",
+                    "sha256": valid_sha,
+                }
+
+        monkeypatch.setattr(upd, "_http_get", lambda url, stream=False, timeout=15: _MockResp())
+        st = upd.check_for_updates(user="tester")
+        assert st["update_available"] is True
+        assert st["remote_version"] == "9.9.9"
+        assert st["state"] == "available"
+
+        # 2) Valida download real + rejeição de SHA-256 inválido e aceitação de SHA-256 válido
+        monkeypatch.undo()
+        monkeypatch.setattr("app.core.auto_updater.get_app_dir", lambda: tmp_path)
+        swapped = []
+        monkeypatch.setattr(upd, "_launch_swap_script", lambda cur, staged: swapped.append(staged))
+
+        # Hash incorreto deve falhar e remover staging
+        upd._download_and_swap_worker(f"http://127.0.0.1:{port}/bin.exe", "0" * 64, "tester")
+        assert upd.get_status()["state"] == "error"
+        assert len(swapped) == 0
+
+        # Hash correto deve validar 100% e acionar swap
+        upd._download_and_swap_worker(f"http://127.0.0.1:{port}/bin.exe", valid_sha, "tester")
+        assert upd.get_status()["state"] == "ready"
+        assert upd.get_status()["progress_pct"] == 100
+        assert len(swapped) == 1 and swapped[0].exists()
+    finally:
+        srv.shutdown()

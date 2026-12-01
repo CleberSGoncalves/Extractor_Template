@@ -57,6 +57,16 @@ class AutoUpdater:
             headers["Authorization"] = f"Bearer {token}"
         return headers
 
+    def _http_get(self, url: str, stream: bool = False, timeout: int = 15):
+        """GET resiliente para redes corporativas (fallback para SSL proxy se necessário)."""
+        try:
+            return requests.get(url, headers=self._headers(), stream=stream, timeout=timeout)
+        except requests.exceptions.SSLError:
+            import urllib3
+
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+            return requests.get(url, headers=self._headers(), stream=stream, timeout=timeout, verify=False)
+
     def check_for_updates(self, user: str = "sistema") -> Dict[str, Any]:
         repo = (self.config.get_settings().get("updater", {}).get("github_repo") or "").strip()
         if not repo or "/" not in repo:
@@ -72,12 +82,11 @@ class AutoUpdater:
         ts = int(time.time())
         url = f"https://raw.githubusercontent.com/{repo}/main/version.json?_t={ts}"
         try:
-            resp = requests.get(url, headers=self._headers(), timeout=10)
+            resp = self._http_get(url, timeout=10)
             if resp.status_code == 404:
                 # Fallback: GitHub Releases API latest
-                rel_resp = requests.get(
+                rel_resp = self._http_get(
                     f"https://api.github.com/repos/{repo}/releases/latest",
-                    headers=self._headers(),
                     timeout=10,
                 )
                 if rel_resp.status_code != 200:
@@ -158,7 +167,7 @@ class AutoUpdater:
                 )
 
             hasher = hashlib.sha256()
-            with requests.get(url, headers=self._headers(), stream=True, timeout=60) as resp:
+            with self._http_get(url, stream=True, timeout=60) as resp:
                 resp.raise_for_status()
                 total = int(resp.headers.get("content-length", 0))
                 downloaded = 0

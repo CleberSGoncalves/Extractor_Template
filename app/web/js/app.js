@@ -1556,15 +1556,32 @@
     try {
       const res = await api("/api/updater/apply", { method: "POST" });
       toast(res.message, res.ok ? "success" : "warning");
+      if (res.ok) {
+        const poll = setInterval(async () => {
+          try {
+            const st = await api("/api/updater/status");
+            renderUpdaterStatus(st);
+            if (st.state !== "downloading") clearInterval(poll);
+          } catch (_) {
+            clearInterval(poll);
+          }
+        }, 700);
+      }
     } catch (err) {
       toast(err.message, "error");
     }
   }
 
   function renderUpdaterStatus(st) {
-    $("upd-cur-ver").textContent = `v${st.current_version || "1.0.0"}`;
-    $("upd-msg").textContent = st.message || "";
-    $("btn-apply-update").classList.toggle("hidden", !st.update_available);
+    $("upd-cur-ver").textContent = `v${st.current_version || "1.0.1"}`;
+    const pct = st.progress_pct || 0;
+    $("upd-msg").textContent = st.state === "downloading" ? `Baixando atualização... ${pct}%` : (st.message || "");
+    const pWrap = $("upd-progress-wrap");
+    if (pWrap) {
+      pWrap.classList.toggle("hidden", st.state !== "downloading" && st.state !== "ready");
+      $("upd-progress-fill").style.width = `${pct}%`;
+    }
+    $("btn-apply-update").classList.toggle("hidden", !st.update_available || st.state === "downloading");
     const pill = $("topbar-update-pill");
     if (st.update_available) {
       pill.textContent = `⬆️ v${st.remote_version} disponível`;
