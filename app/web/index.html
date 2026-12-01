@@ -103,6 +103,9 @@
         <button class="nav-tab" data-tab="settings" role="tab">
           <span class="tab-ico">⚙️</span> Configurações
         </button>
+        <button class="nav-tab" data-tab="guide" role="tab">
+          <span class="tab-ico">📖</span> Como Funciona
+        </button>
       </nav>
 
       <div class="topbar-right">
@@ -572,6 +575,289 @@
               <div class="btn-row">
                 <button id="btn-check-update" class="btn btn-secondary btn-sm">🔄 Verificar Atualizações</button>
                 <button id="btn-apply-update" class="btn btn-success btn-sm hidden">⬇️ Baixar e Atualizar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== ABA 6: COMO FUNCIONA (INFOGRÁFICO VISUAL) ==================== -->
+      <section id="tab-guide" class="tab-pane">
+        <div class="guide-wrapper">
+          <!-- Hero Banner -->
+          <div class="guide-hero card">
+            <div class="guide-hero-text">
+              <span class="org-tag">GUIA VISUAL • PARA TODA A EQUIPE IBOPE REPUCOM</span>
+              <h2>Como o Extractor Template encontra marcas nos vídeos?</h2>
+              <p>
+                Entenda em linguagem simples o caminho completo que o sistema faz: desde o momento em que você escolhe um jogo
+                até o recorte limpo salvo na pasta de templates pronto para o YOLO.
+              </p>
+            </div>
+            <div class="guide-hero-badges">
+              <div class="hero-stat">
+                <strong>100% Local</strong>
+                <span>Processa na sua estação</span>
+              </div>
+              <div class="hero-stat accent">
+                <strong>Multi-Marca</strong>
+                <span>Várias marcas de uma vez</span>
+              </div>
+              <div class="hero-stat green">
+                <strong>Pronto p/ YOLO</strong>
+                <span>Recorte + rótulo opcional</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Infográfico 1: Jornada em 5 Etapas -->
+          <div class="card">
+            <div class="guide-section-head">
+              <h3>🗺️ Passo a Passo da Análise (Visão Geral)</h3>
+              <span class="muted small">Tudo acontece de forma automática enquanto você acompanha ao vivo na tela</span>
+            </div>
+
+            <div class="infographic-pipeline">
+              <div class="pipe-step">
+                <div class="pipe-num">1</div>
+                <div class="pipe-icon">🎥</div>
+                <h4>Entrada do Vídeo</h4>
+                <p>Você carrega o vídeo da sua máquina ou direto do servidor da empresa (após testar sua permissão) e marca quais anunciantes quer procurar.</p>
+                <span class="pipe-tag">Local ou Servidor</span>
+              </div>
+
+              <div class="pipe-arrow" aria-hidden="true">➔</div>
+
+              <div class="pipe-step">
+                <div class="pipe-num">2</div>
+                <div class="pipe-icon">🔎</div>
+                <h4>Filtro &amp; Lupa Inteligente</h4>
+                <p>O sistema pula cenas repetidas e frames borrados. Se o vídeo for pequeno (ex: <code>240×192</code>), ele aplica uma <strong>lupa digital</strong> que melhora a nitidez antes de ler.</p>
+                <span class="pipe-tag">Auto-Upscale + Anti-Blur</span>
+              </div>
+
+              <div class="pipe-arrow" aria-hidden="true">➔</div>
+
+              <div class="pipe-step">
+                <div class="pipe-num">3</div>
+                <div class="pipe-icon">🧠</div>
+                <h4>Busca das Marcas</h4>
+                <p>O motor escolhido procura as marcas em placas de LED, camisas, backdrops e banners, calculando onde está o logo e o <strong>nível de confiabilidade (0–100%)</strong>.</p>
+                <span class="pipe-tag">Local, Híbrido ou Gemini</span>
+              </div>
+
+              <div class="pipe-arrow" aria-hidden="true">➔</div>
+
+              <div class="pipe-step">
+                <div class="pipe-num">4</div>
+                <div class="pipe-icon">👁️</div>
+                <h4>Validação ao Vivo</h4>
+                <p>Cada marca encontrada aparece na hora no painel lateral e na linha do tempo. Você pode abrir o frame inteiro e até ajustar o quadrado do recorte com o mouse.</p>
+                <span class="pipe-tag">Controle Total</span>
+              </div>
+
+              <div class="pipe-arrow" aria-hidden="true">➔</div>
+
+              <div class="pipe-step highlight">
+                <div class="pipe-num">5</div>
+                <div class="pipe-icon">✂️</div>
+                <h4>Geração do Template</h4>
+                <p>Com 1 clique, o sistema recorta apenas as imagens aprovadas com margem de segurança e organiza tudo em <code>templates\Marca_Data\</code> (+ labels YOLO se desejar).</p>
+                <span class="pipe-tag">Recorte + YOLO</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Infográfico 2: Como o método acerta mesmo com placa borrada ou inclinada -->
+          <div class="guide-two-col">
+            <div class="card">
+              <div class="guide-section-head">
+                <h3>🔬 Por que o sistema acerta mesmo com placa tremida?</h3>
+                <span class="muted small">Veja o que acontece "por dentro" de um frame de jogo de futebol</span>
+              </div>
+
+              <div class="svg-diagram-box">
+                <svg viewBox="0 0 640 245" class="method-svg" role="img" aria-label="Infográfico do método de análise">
+                  <defs>
+                    <linearGradient id="gCyan" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.28"/>
+                      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.08"/>
+                    </linearGradient>
+                    <linearGradient id="gGreen" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stop-color="#10B981" stop-opacity="0.28"/>
+                      <stop offset="100%" stop-color="#059669" stop-opacity="0.08"/>
+                    </linearGradient>
+                  </defs>
+
+                  <!-- Bloco 1: Frame Bruto -->
+                  <rect x="10" y="18" width="175" height="208" rx="12" fill="#0B1324" stroke="#334155" stroke-width="1.5"/>
+                  <text x="97" y="42" text-anchor="middle" fill="#94A3B8" font-size="11" font-weight="700">1. FRAME DO JOGO</text>
+                  <!-- Campo e placa simulados -->
+                  <rect x="24" y="54" width="147" height="86" rx="6" fill="#14532D"/>
+                  <rect x="24" y="54" width="147" height="28" rx="4" fill="#1E293B"/>
+                  <rect x="36" y="60" width="122" height="16" rx="2" fill="#E11D48"/>
+                  <text x="97" y="72" text-anchor="middle" fill="#FFFFFF" font-size="10" font-weight="800" opacity="0.85">SUPERBET</text>
+                  <circle cx="97" cy="112" r="9" fill="#F8FAFC" opacity="0.85"/>
+                  <text x="97" y="160" text-anchor="middle" fill="#E2E8F0" font-size="11" font-weight="600">Placa pequena, LED</text>
+                  <text x="97" y="176" text-anchor="middle" fill="#94A3B8" font-size="10.5">ou vídeo 240×192</text>
+                  <rect x="34" y="190" width="126" height="22" rx="11" fill="rgba(245,158,11,0.18)" stroke="#F59E0B"/>
+                  <text x="97" y="205" text-anchor="middle" fill="#FCD34D" font-size="10" font-weight="700">Lupa + Nitidez 2.5x</text>
+
+                  <!-- Seta 1 -->
+                  <path d="M192 122 L218 122" stroke="#06B6D4" stroke-width="2.5" stroke-linecap="round"/>
+                  <polygon points="218,116 229,122 218,128" fill="#06B6D4"/>
+
+                  <!-- Bloco 2: 3 Camadas de Leitura -->
+                  <rect x="234" y="18" width="188" height="208" rx="12" fill="url(#gCyan)" stroke="#06B6D4" stroke-width="1.5"/>
+                  <text x="328" y="42" text-anchor="middle" fill="#67E8F9" font-size="11" font-weight="800">2. ANÁLISE INTELIGENTE</text>
+
+                  <rect x="248" y="56" width="160" height="44" rx="8" fill="#0F172A" stroke="#334155"/>
+                  <text x="258" y="73" fill="#38BDF8" font-size="10.5" font-weight="700">A) Leitura Flexível (OCR)</text>
+                  <text x="258" y="89" fill="#CBD5E1" font-size="9.5">"SUPERRETE" ≈ Superbet ✓</text>
+
+                  <rect x="248" y="108" width="160" height="44" rx="8" fill="#0F172A" stroke="#334155"/>
+                  <text x="258" y="125" fill="#A78BFA" font-size="10.5" font-weight="700">B) Visão por Logo Ref</text>
+                  <text x="258" y="141" fill="#CBD5E1" font-size="9.5">Compara desenho/símbolo ✓</text>
+
+                  <rect x="248" y="160" width="160" height="48" rx="8" fill="#0F172A" stroke="#334155"/>
+                  <text x="258" y="177" fill="#34D399" font-size="10.5" font-weight="700">C) Gemini Vision (Opcional)</text>
+                  <text x="258" y="193" fill="#CBD5E1" font-size="9.5">Enxerga marcas sem texto ✓</text>
+
+                  <!-- Seta 2 -->
+                  <path d="M429 122 L455 122" stroke="#10B981" stroke-width="2.5" stroke-linecap="round"/>
+                  <polygon points="455,116 466,122 455,128" fill="#10B981"/>
+
+                  <!-- Bloco 3: Recorte Validado -->
+                  <rect x="470" y="18" width="160" height="208" rx="12" fill="url(#gGreen)" stroke="#10B981" stroke-width="1.5"/>
+                  <text x="550" y="42" text-anchor="middle" fill="#6EE7B7" font-size="11" font-weight="800">3. TEMPLATE PRONTO</text>
+
+                  <rect x="488" y="60" width="124" height="50" rx="6" fill="#E11D48" stroke="#6EE7B7" stroke-width="2" stroke-dasharray="4 2"/>
+                  <text x="550" y="90" text-anchor="middle" fill="#FFFFFF" font-size="14" font-weight="800">SUPERBET</text>
+
+                  <rect x="498" y="122" width="104" height="24" rx="12" fill="#10B981"/>
+                  <text x="550" y="138" text-anchor="middle" fill="#031A12" font-size="11" font-weight="800">Confiança: 94%</text>
+
+                  <text x="550" y="172" text-anchor="middle" fill="#E2E8F0" font-size="10.5" font-weight="600">Salvo automaticamente:</text>
+                  <text x="550" y="190" text-anchor="middle" fill="#6EE7B7" font-size="10" font-family="Consolas, monospace">templates\Superbet_data\</text>
+                  <text x="550" y="207" text-anchor="middle" fill="#94A3B8" font-size="9.5">+ label .txt YOLO (opcional)</text>
+                </svg>
+              </div>
+
+              <div class="plain-points">
+                <div class="plain-point">
+                  <span class="pt-ico">🛡️</span>
+                  <div>
+                    <strong>Proteção contra falsos positivos:</strong> nomes curtos (como <em>Itaú</em> ou <em>Alfa</em>) só são aceitos quando aparecem como palavra própria — o sistema nunca confunde <em>"Itaú"</em> com <em>"website"</em>.
+                  </div>
+                </div>
+                <div class="plain-point">
+                  <span class="pt-ico">🎯</span>
+                  <div>
+                    <strong>Sem dezenas de fotos repetidas:</strong> se uma placa fica 15 segundos parada na tela, o filtro anti-duplicidade evita encher a pasta com recortes idênticos e prioriza os mais nítidos.
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Infográfico 3: Entendendo o Nível de Confiabilidade -->
+            <div class="card">
+              <div class="guide-section-head">
+                <h3>📊 O que significa o Nível de Confiabilidade (%)?</h3>
+                <span class="muted small">Cada detecção recebe uma nota de 0 a 100% para ajudar na sua revisão rápida</span>
+              </div>
+
+              <div class="conf-scale-list">
+                <div class="conf-band high">
+                  <div class="band-pct">85% – 100%</div>
+                  <div>
+                    <strong>Alta Certeza</strong>
+                    <p>Marca muito nítida e bem enquadrada. Praticamente pronta para virar template direto sem ajustes.</p>
+                  </div>
+                </div>
+                <div class="conf-band good">
+                  <div class="band-pct">65% – 84%</div>
+                  <div>
+                    <strong>Boa Confiança</strong>
+                    <p>Placa parcialmente inclinada, distante ou com brilho de LED. Vale conferir rapidamente a miniatura.</p>
+                  </div>
+                </div>
+                <div class="conf-band review">
+                  <div class="band-pct">50% – 64%</div>
+                  <div>
+                    <strong>Recomendado Revisar</strong>
+                    <p>Imagem borrada, cortada ou muito pequena. Abra no <em>Inspetor de Frame</em> para confirmar ou desmarcar antes de recortar.</p>
+                  </div>
+                </div>
+              </div>
+
+              <hr class="divider" />
+              <h4 style="margin-bottom:8px;">💡 4 Dicas de Ouro para Extração Perfeita</h4>
+              <div class="tips-mini-grid">
+                <div class="tip-box">
+                  <strong>1. Use Aliases (Variações)</strong>
+                  <span>Para marcas com acento ou site na placa, cadastre variações (ex: <em>7K Bet</em> → <code>7kbetbr, 7k.bet.br</code>).</span>
+                </div>
+                <div class="tip-box">
+                  <strong>2. Anexe 1 Logo de Referência</strong>
+                  <span>Para marcas só com desenho (sem texto), suba 1 foto do logo ou promova um recorte bom na aba <em>Templates</em>.</span>
+                </div>
+                <div class="tip-box">
+                  <strong>3. Use o Botão "✨ Melhores"</strong>
+                  <span>Ele escolhe automaticamente os frames mais nítidos e de momentos diferentes do vídeo em 1 clique.</span>
+                </div>
+                <div class="tip-box">
+                  <strong>4. Ajuste Manual no Inspetor</strong>
+                  <span>Se o recorte pegou uma borda a mais, clique em <em>Ver</em> e arraste o mouse para redesenhar a caixa exata.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Infográfico 4: Comparativo Visual dos 3 Motores -->
+          <div class="card">
+            <div class="guide-section-head">
+              <h3>⚡ Qual Motor Escolher? (Comparativo Simples)</h3>
+              <span class="muted small">Você escolhe na Tela Principal conforme a qualidade do vídeo e o tipo de marca</span>
+            </div>
+
+            <div class="engines-compare-grid">
+              <div class="engine-guide-card">
+                <div class="eg-head">
+                  <span class="eg-badge free">GRATUITO</span>
+                  <h4>1. Local ONNX (CPU / GPU)</h4>
+                  <p class="muted small">Roda 100% offline na sua própria máquina, sem custo nenhum.</p>
+                </div>
+                <div class="meter-row"><span>Placas e camisas com nome escrito</span><div class="meter"><i style="width:85%"></i></div></div>
+                <div class="meter-row"><span>Logos só com símbolo (sem texto)</span><div class="meter"><i style="width:45%" class="warn"></i></div></div>
+                <div class="meter-row"><span>Vídeos muito pequenos (240×192)</span><div class="meter"><i style="width:65%" class="warn"></i></div></div>
+                <div class="meter-row"><span>Economia (Custo zero)</span><div class="meter"><i style="width:100%" class="ok"></i></div></div>
+                <div class="eg-when"><strong>Quando usar:</strong> vídeos HD/Full HD, marcas escritas (Betnacional, Superbet, Itaú, Havaianas) ou uso offline.</div>
+              </div>
+
+              <div class="engine-guide-card recommended">
+                <div class="eg-head">
+                  <span class="eg-badge hybrid">MAIS ECONÔMICO COM IA</span>
+                  <h4>2. Modo Híbrido (Local + Gemini)</h4>
+                  <p class="muted small">O motor local filtra o vídeo de graça e chama a IA só nos frames duvidosos ou cortes de câmera.</p>
+                </div>
+                <div class="meter-row"><span>Placas e camisas com nome escrito</span><div class="meter"><i style="width:94%" class="ok"></i></div></div>
+                <div class="meter-row"><span>Logos só com símbolo (sem texto)</span><div class="meter"><i style="width:85%" class="ok"></i></div></div>
+                <div class="meter-row"><span>Vídeos muito pequenos (240×192)</span><div class="meter"><i style="width:88%" class="ok"></i></div></div>
+                <div class="meter-row"><span>Economia (~80% menos custo IA)</span><div class="meter"><i style="width:88%" class="ok"></i></div></div>
+                <div class="eg-when"><strong>Quando usar:</strong> jogos longos (30–120 min) onde você quer alta precisão gastando apenas centavos na API.</div>
+              </div>
+
+              <div class="engine-guide-card">
+                <div class="eg-head">
+                  <span class="eg-badge ai">PRECISÃO MÁXIMA</span>
+                  <h4>3. Gemini Vision (IA Multimodal)</h4>
+                  <p class="muted small">Enxerga o frame como um especialista humano, identificando símbolos, cores e contexto esportivo.</p>
+                </div>
+                <div class="meter-row"><span>Placas e camisas com nome escrito</span><div class="meter"><i style="width:98%" class="ok"></i></div></div>
+                <div class="meter-row"><span>Logos só com símbolo (sem texto)</span><div class="meter"><i style="width:97%" class="ok"></i></div></div>
+                <div class="meter-row"><span>Vídeos muito pequenos (240×192)</span><div class="meter"><i style="width:95%" class="ok"></i></div></div>
+                <div class="meter-row"><span>Estimativa de custo antes de rodar</span><div class="meter"><i style="width:100%"></i></div></div>
+                <div class="eg-when"><strong>Quando usar:</strong> logos gráficos (Nike, Adidas, bancos), placas muito borradas, ângulos difíceis ou auditoria crítica.</div>
               </div>
             </div>
           </div>
