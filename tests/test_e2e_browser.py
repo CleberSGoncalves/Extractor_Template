@@ -174,15 +174,17 @@ def run_e2e(screenshot_dir: Path | None = None) -> None:
             log_lines = page.locator(".log-line").count()
             assert log_lines >= 5, f"Poucos logs exibidos: {log_lines}"
 
-            # 7) Aba Como Funciona -> valida infográfico visual completo
+            # 7) Aba Como Funciona -> valida infográfico visual completo (incluindo saída Templates/YOLO/JSON)
             page.click('.nav-tab[data-tab="guide"]')
             page.wait_for_selector("#tab-guide.active .infographic-pipeline", timeout=5000)
             assert page.locator("#tab-guide .pipe-step").count() == 5
             assert page.locator("#tab-guide .engine-guide-card").count() == 3
             assert page.locator("#tab-guide svg.method-svg").is_visible()
+            assert page.locator("#tab-guide .output-folder-infographic").is_visible()
+            assert page.locator("#tab-guide .yolo-tokens .y-tok").count() == 5
             if screenshot_dir:
                 page.screenshot(path=str(screenshot_dir / "06_como_funciona_top.png"))
-                page.evaluate("document.querySelector('.main-content').scrollTop = 900")
+                page.evaluate("document.querySelector('.main-content').scrollTop = 1400")
                 page.wait_for_timeout(250)
                 page.screenshot(path=str(screenshot_dir / "07_como_funciona_bottom.png"))
 

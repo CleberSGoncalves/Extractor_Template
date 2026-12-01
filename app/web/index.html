@@ -861,6 +861,69 @@
               </div>
             </div>
           </div>
+
+          <!-- Infográfico 5: O que é salvo na pasta de saída (Templates vs YOLO vs JSON) -->
+          <div class="card output-folder-infographic">
+            <div class="guide-section-head">
+              <h3>📁 O que cada arquivo gerado significa? (Templates vs. YOLO vs. JSON)</h3>
+              <span class="muted small">Entenda exatamente qual arquivo usar ao clicar em "✂️ Gerar Templates"</span>
+            </div>
+
+            <div class="output-explain-grid">
+              <!-- Árvore visual da pasta -->
+              <div class="folder-tree-card">
+                <div class="tree-root">📂 templates \ <strong>Superbet_2026-12-01</strong> \</div>
+
+                <div class="tree-item crop">
+                  <span class="tree-file">🖼️ Superbet_12m00s_c94_001.png</span>
+                  <span class="tree-badge green">TEMPLATE PRONTO</span>
+                  <p>Imagem já recortada apenas na região da marca, pronta para catálogo ou comparação visual.</p>
+                </div>
+
+                <div class="tree-item meta">
+                  <span class="tree-file">📄 metadata.json</span>
+                  <span class="tree-badge muted-b">USO INTERNO DO APP</span>
+                  <p><strong>Não é para o YOLO.</strong> Guarda o histórico para a aba <em>Consulta de Templates</em> (vídeo de origem, minuto, confiança % e usuário).</p>
+                </div>
+
+                <div class="tree-item frame">
+                  <span class="tree-file">📂 frames \ ..._frame.jpg</span>
+                  <span class="tree-badge cyan">IMAGEM DE TREINO</span>
+                  <p>Foto do frame inteiro do jogo onde a marca apareceu (usada junto com o <code>.txt</code> ao treinar o YOLO).</p>
+                </div>
+
+                <div class="tree-item yolo">
+                  <span class="tree-file">📂 yolo \ labels \ ..._frame.txt + classes.txt</span>
+                  <span class="tree-badge purple">OFICIAL DO YOLO</span>
+                  <p>Criado quando você marca <strong>"Incluir anotações YOLO (.txt)"</strong>. Traz as coordenadas exatas da marca no padrão aceito pelo YOLO.</p>
+                </div>
+              </div>
+
+              <!-- Guia prático + Tradução da linha YOLO -->
+              <div class="yolo-usage-col">
+                <div class="usage-choice-card">
+                  <h4>✂️ Precisa só dos recortes (Templates)?</h4>
+                  <p>Use diretamente os arquivos <code>.png</code> na raiz da pasta <code>templates\Marca_Data\</code> — ou clique em <strong>📦 Baixar ZIP</strong> na aba Consulta de Templates.</p>
+                </div>
+
+                <div class="usage-choice-card yolo-accent">
+                  <h4>🎯 Vai treinar ou alimentar o YOLO da Repucom?</h4>
+                  <p>Marque a caixinha <strong>"Incluir anotações YOLO (.txt)"</strong> antes de gerar e entregue os arquivos <code>frames\*.jpg</code> + <code>yolo\labels\*.txt</code> + <code>yolo\classes.txt</code>.</p>
+
+                  <div class="yolo-line-demo">
+                    <div class="yolo-demo-title">Como ler o arquivo <code>.txt</code> do YOLO (exemplo real):</div>
+                    <div class="yolo-tokens">
+                      <div class="y-tok c1"><strong>0</strong><span>ID da marca<br>(classes.txt)</span></div>
+                      <div class="y-tok c2"><strong>0.4825</strong><span>Centro<br>Horizontal</span></div>
+                      <div class="y-tok c3"><strong>0.1950</strong><span>Centro<br>Vertical</span></div>
+                      <div class="y-tok c4"><strong>0.2140</strong><span>Largura<br>da caixa</span></div>
+                      <div class="y-tok c5"><strong>0.0880</strong><span>Altura<br>da caixa</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
     </main>
