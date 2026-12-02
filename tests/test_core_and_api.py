@@ -107,6 +107,24 @@ def test_unit_helpers():
     assert extract_discovered_brand("SPORT", (50, 200, 140, 240), 640, 360, 0.95) is None
     assert extract_discovered_brand("ZACAOSCCSNONDAPENDE", (50, 200, 300, 240), 640, 360, 0.80) is None
 
+    # Promoção canônica em clusters de descoberta (bug real: frame 1 leu 'Alfar', frame 2 leu 'Alfa' -> deve promover 'Alfa'!)
+    from app.vision.hybrid_engine import HybridScanEngine
+
+    _, best_alfa = HybridScanEngine._pick_canonical_variant(
+        {
+            "alfar": {"display": "Alfar", "count": 1, "conf_sum": 82.0},
+            "alfa": {"display": "Alfa", "count": 1, "conf_sum": 75.5},
+        }
+    )
+    assert best_alfa == "Alfa"
+    _, best_sup = HybridScanEngine._pick_canonical_variant(
+        {
+            "superbeti": {"display": "SUPERBETI", "count": 1, "conf_sum": 85.0},
+            "superbet": {"display": "SUPERBET", "count": 2, "conf_sum": 170.0},
+        }
+    )
+    assert best_sup == "SUPERBET"
+
 
 def test_auth_protection_and_login(client):
     tc, _ = client

@@ -780,6 +780,36 @@ class HybridScanEngine:
             out.append(nd)
         return out
 
+    @staticmethod
+    def _pick_canonical_variant(variants: Dict[str, Dict[str, Any]]) -> Tuple[str, str]:
+        """
+        Escolhe o nome mais limpo e representativo de um grupo de marca descoberta:
+        1) Variante mais frequente;
+        2) Em empate, prefere prefixo limpo mais curto quando outra variante só acrescenta 1 caractere de ruído OCR
+           (ex: 'Alfa' vence 'Alfar'; 'Superbet' vence 'Superbeti'; 'Assai' vence 'Assaii');
+        3) Em seguida maior confiança média e menor comprimento.
+        """
+        items = list(variants.items())
+        if len(items) == 1:
+            n0, d0 = items[0]
+            return n0, d0["display"]
+
+        norms = [n for n, _ in items]
+
+        def _score_key(item: Tuple[str, Dict[str, Any]]):
+            norm, info = item
+            cnt = int(info.get("count", 1))
+            avg_conf = float(info.get("conf_sum", 0.0)) / float(max(1, cnt))
+            # Bônus se for prefixo limpo de outra variante com +1 char (artefato clássico de OCR 240p tipo Alfar/Superbeti)
+            is_clean_prefix = any(
+                other != norm and other.startswith(norm) and (len(other) - len(norm)) == 1
+                for other in norms
+            )
+            return (cnt, 1 if is_clean_prefix else 0, round(avg_conf, 1), -len(norm))
+
+        best_norm, best_info = max(items, key=_score_key)
+        return best_norm, best_info["display"]
+
     def _register_detections(
         self,
         frame_bgr: np.ndarray,
@@ -797,18 +827,50 @@ class HybridScanEngine:
         frame_saved = False
 
         for det in detections:
-            # No modo descoberta aberta, agrupa variações mínimas de OCR (ex: SUPERBET e SUPERBETI) sob o mesmo rótulo
+            renamed_evt: Optional[Dict[str, Any]] = None
+            # No modo descoberta aberta, agrupa variações mínimas de OCR (ex: Alfar + Alfa -> Alfa; SUPERBETI + SUPERBET -> SUPERBET)
             if det.get("is_discovered"):
                 d_norm = normalize_brand_text(det["brand_name"]).replace(" ", "")
+                d_conf = float(det.get("confidence", 0.0))
                 with self._lock:
                     merged = None
                     for reg in self._discovered_registry:
-                        if reg["norm"] == d_norm or (
-                            abs(len(reg["norm"]) - len(d_norm)) <= 2 and fuzz.ratio(reg["norm"], d_norm) >= 84.0
+                        if d_norm in reg["variants"] or any(
+                            abs(len(vn) - len(d_norm)) <= 2 and fuzz.ratio(vn, d_norm) >= 84.0
+                            for vn in reg["variants"].keys()
                         ):
                             merged = reg
                             break
                     if merged:
+                        v_entry = merged["variants"].get(d_norm)
+                        if v_entry:
+                            v_entry["count"] += 1
+                            v_entry["conf_sum"] += d_conf
+                        else:
+                            merged["variants"][d_norm] = {
+                                "display": det["brand_name"],
+                                "count": 1,
+                                "conf_sum": d_conf,
+                            }
+                        old_name = merged["brand_name"]
+                        best_norm, best_display = self._pick_canonical_variant(merged["variants"])
+                        if best_display != old_name:
+                            merged["norm"] = best_norm
+                            merged["brand_name"] = best_display
+                            for rec in self._detections:
+                                if rec["brand_id"] == merged["brand_id"]:
+                                    rec["brand_name"] = best_display
+                            old_cnt = self._progress["brand_counts"].pop(old_name, 0)
+                            if old_cnt > 0:
+                                self._progress["brand_counts"][best_display] = (
+                                    self._progress["brand_counts"].get(best_display, 0) + old_cnt
+                                )
+                            renamed_evt = {
+                                "type": "brand_renamed",
+                                "brand_id": merged["brand_id"],
+                                "old_name": old_name,
+                                "new_name": best_display,
+                            }
                         det = dict(det)
                         det["brand_id"] = merged["brand_id"]
                         det["brand_name"] = merged["brand_name"]
@@ -820,8 +882,14 @@ class HybridScanEngine:
                                 "brand_id": int(det["brand_id"]),
                                 "brand_name": det["brand_name"],
                                 "color": det.get("color", "#F59E0B"),
+                                "variants": {
+                                    d_norm: {"display": det["brand_name"], "count": 1, "conf_sum": d_conf}
+                                },
                             }
                         )
+
+            if renamed_evt:
+                self._emit(renamed_evt)
 
             bid = int(det["brand_id"])
             # Evita spam de frames idênticos para a mesma marca em intervalo curto
@@ -865,6 +933,7 @@ class HybridScanEngine:
                 "method": det.get("method", self._engine_mode),
                 "placement": det.get("placement", ""),
                 "matched_text": det.get("matched_text", ""),
+                "is_discovered": bool(det.get("is_discovered", False)),
                 "approved": True,
                 "manually_adjusted": False,
                 "frame_file": str(frame_file),

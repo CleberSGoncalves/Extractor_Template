@@ -255,6 +255,12 @@
           pushLiveStripItem(msg.detection);
           triggerTargetLockEffect(msg.detection);
           playDetectionSound();
+        } else if (msg.type === "brand_renamed") {
+          STATE.detections.forEach((d) => {
+            if (d.brand_id === msg.brand_id) d.brand_name = msg.new_name;
+          });
+          renderDetectionsList();
+          renderTimelineMarkers();
         } else if (msg.type === "scan_status") {
           updateScanStateUI(msg.state, msg.progress);
         } else if (msg.type === "scan_complete") {

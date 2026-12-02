@@ -1,10 +1,10 @@
 {
   "app_name": "Extractor Template",
   "organization": "IBOPE Repucom",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "release_date": "2026-12-01",
   "repo": "CleberSGoncalves/Extractor_Template",
-  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.7/Extractor_Template.exe",
-  "sha256": "80c088622e85f1aadabb6cab94bcf6f659968f3a7bf62863e998401ff9d16fa6",
-  "release_notes": "v1.1.7: Auto-Updater reconstruido exatamente no padrao comprovado do Monitor_Esportes (download direto do .exe em streaming 1 MB com verify=False e timeout 600s, eliminacao da race condition que congelava o modal sem barra de progresso, exibicao em tempo real de % e MB baixados/totais, validacao PE MZ + SHA-256 e swap atomico com chcp 65001, tasklist e 30 tentativas move/ren/del)."
+  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.8/Extractor_Template.exe",
+  "sha256": "56796afea35b09202f40d3530903977a8ccd807dc12d6c0e2d0d3f3f666c75d3",
+  "release_notes": "v1.1.8: Promocao inteligente do nome canonico no modo 'Qualquer marca' (evita manter artefatos OCR do 1o frame como 'Alfar' quando os frames seguintes leem 'Alfa', renomeando retroativamente todo o grupo em tempo real via WebSocket e exibindo o selo 'Nova' nas marcas descobertas)."
 }
