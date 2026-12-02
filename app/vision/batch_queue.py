@@ -122,10 +122,14 @@ class BatchQueueManager:
         auto_generate_templates: bool,
         export_yolo: bool,
         user: str,
+        discover_all_brands: bool = False,
     ) -> Dict[str, Any]:
-        brands = self.db.get_brands_by_ids(brand_ids)
-        if not brands:
-            raise ValueError("Selecione pelo menos uma marca antes de iniciar a fila.")
+        if discover_all_brands:
+            brands = [b for b in self.db.list_brands() if b.get("active", True)]
+        else:
+            brands = self.db.get_brands_by_ids(brand_ids)
+            if not brands:
+                raise ValueError("Selecione pelo menos uma marca antes de iniciar a fila (ou ative 'Localizar qualquer marca').")
         with self._lock:
             if self._running:
                 raise RuntimeError("A fila em lote já está em execução.")
@@ -138,7 +142,7 @@ class BatchQueueManager:
         self._broadcast()
         self._thread = threading.Thread(
             target=self._worker,
-            args=(brands, engine_mode, speed_profile, auto_generate_templates, export_yolo, user),
+            args=(brands, engine_mode, speed_profile, auto_generate_templates, export_yolo, user, discover_all_brands),
             daemon=True,
         )
         self._thread.start()
@@ -160,6 +164,7 @@ class BatchQueueManager:
         auto_generate_templates: bool,
         export_yolo: bool,
         user: str,
+        discover_all_brands: bool = False,
     ) -> None:
         self.logger.log("Processamento de fila em lote iniciado.", "INFO", "QUEUE", user=user)
         try:
@@ -184,6 +189,7 @@ class BatchQueueManager:
                         engine_mode=engine_mode,
                         user=user,
                         speed_profile=speed_profile,
+                        discover_all_brands=discover_all_brands,
                     )
                     # Aguarda término do vídeo atual
                     while True:

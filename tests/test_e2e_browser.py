@@ -154,8 +154,24 @@ def run_e2e(screenshot_dir: Path | None = None) -> None:
             page.wait_for_selector("#modal-server-browser.hidden", state="attached", timeout=8000)
             page.wait_for_selector("text=jogo_brasileirao_teste.mp4")
 
-            # Seleciona todas as marcas (Havaianas + Itaú) e inicia varredura
-            page.click("#btn-select-all-brands")
+            # Testa chave "Localizar qualquer marca" (ON -> exibe banner e libera varredura; OFF -> volta ao seletor)
+            page.locator("label.discover-toggle").click()
+            page.wait_for_selector("#discover-all-banner:not(.hidden)", timeout=3000)
+            assert "Todas" in (page.text_content("#selected-brands-count-badge") or "")
+            page.locator("label.discover-toggle").click()
+            page.wait_for_selector("#manual-brand-picker-wrap:not(.hidden)", timeout=3000)
+
+            # Testa Modal Catálogo Dual-List (Drag & Drop escalável para centenas de marcas)
+            page.click("#btn-open-brand-picker")
+            page.wait_for_selector("#modal-brand-picker:not(.hidden)", timeout=4000)
+            page.click("#bp-add-filtered")
+            assert int(page.text_content("#bp-sel-count") or "0") >= 2
+            if screenshot_dir:
+                page.screenshot(path=str(screenshot_dir / "02b_brand_picker_modal.png"))
+            page.click("#btn-bp-done")
+            page.wait_for_selector("#modal-brand-picker.hidden", state="attached", timeout=4000)
+
+            # Inicia varredura com as marcas escolhidas pelo catálogo
             page.click("#btn-start-scan")
 
             # Aguarda conclusão da varredura em tempo real

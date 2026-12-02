@@ -18,7 +18,8 @@ from app.core.config_manager import ConfigManager
 from app.core.database import Database
 from app.core.log_manager import LogManager
 from app.vision.gemini_detector import GeminiBrandDetector
-from app.vision.local_detector import LocalBrandDetector
+from app.vision.local_detector import LocalBrandDetector, normalize_brand_text
+from rapidfuzz import fuzz
 from app.vision.video_pipeline import (
     clamp_box,
     compute_dhash,
@@ -130,6 +131,8 @@ class HybridScanEngine:
         self._video_meta: Dict[str, Any] = {}
         self._engine_mode: str = "local"
         self._brands: List[Dict[str, Any]] = []
+        self._discover_all: bool = False
+        self._discovered_registry: List[Dict[str, Any]] = []
         self._detections: List[Dict[str, Any]] = []
         self._progress: Dict[str, Any] = {
             "percent": 0.0,
@@ -157,6 +160,7 @@ class HybridScanEngine:
                 "job_id": self._job_id,
                 "state": self._state,
                 "engine_mode": self._engine_mode,
+                "discover_all_brands": self._discover_all,
                 "video_meta": dict(self._video_meta),
                 "brands": list(self._brands),
                 "progress": dict(self._progress),
@@ -268,12 +272,13 @@ class HybridScanEngine:
         speed_profile: Optional[str] = None,
         start_sec: Optional[float] = None,
         end_sec: Optional[float] = None,
+        discover_all_brands: bool = False,
     ) -> Dict[str, Any]:
         with self._lock:
             if self._state in ("running", "paused"):
                 raise RuntimeError("Já existe um processamento em andamento. Pare-o antes de iniciar outro.")
-            if not brands:
-                raise ValueError("Selecione pelo menos uma marca para processar.")
+            if not brands and not discover_all_brands:
+                raise ValueError("Selecione pelo menos uma marca para processar (ou ative 'Localizar qualquer marca').")
             if engine_mode in ("gemini", "hybrid") and not self.config.is_gemini_ready():
                 raise ValueError("Chave API do Google Gemini não está configurada e testada nas Configurações.")
 
@@ -283,6 +288,8 @@ class HybridScanEngine:
             self._video_meta = video_meta
             self._engine_mode = engine_mode
             self._brands = list(brands)
+            self._discover_all = bool(discover_all_brands)
+            self._discovered_registry = []
             self._detections = []
             self._stop_event.clear()
             self._pause_event.clear()
@@ -302,10 +309,10 @@ class HybridScanEngine:
                 "rate_fps": 0.0,
                 "scene_cuts_detected": 0,
                 "skipped_frames": 0,
-                "brand_counts": {b["name"]: 0 for b in brands},
+                "brand_counts": {} if discover_all_brands else {b["name"]: 0 for b in brands},
                 "tokens_in": 0,
                 "tokens_out": 0,
-                "message": "Iniciando leitura do vídeo...",
+                "message": "Iniciando varredura aberta (qualquer marca)..." if discover_all_brands else "Iniciando leitura do vídeo...",
             }
 
             self.db.save_job(
@@ -314,7 +321,7 @@ class HybridScanEngine:
                     "video_name": video_meta["name"],
                     "video_path": video_meta["path"],
                     "source_type": source_type,
-                    "brands": [b["name"] for b in brands],
+                    "brands": ["[Qualquer Marca]"] if discover_all_brands else [b["name"] for b in brands],
                     "engine_mode": engine_mode,
                     "status": "running",
                     "created_by": user,
@@ -334,6 +341,7 @@ class HybridScanEngine:
                     speed_profile,
                     start_sec,
                     end_sec,
+                    discover_all_brands,
                 ),
                 daemon=True,
             )
@@ -408,6 +416,7 @@ class HybridScanEngine:
         speed_profile: Optional[str] = None,
         start_sec: Optional[float] = None,
         end_sec: Optional[float] = None,
+        discover_all_brands: bool = False,
     ) -> None:
         settings = self.config.get_settings()
         proc = settings.get("processing", {})
@@ -461,7 +470,7 @@ class HybridScanEngine:
         probe_step = max(1, int(round(vid_fps))) if (scene_cut_boost and step_frames > int(vid_fps * 1.3)) else step_frames
         est_samples = max(1, int(span_frames / step_frames))
 
-        brand_names_str = ", ".join(b["name"] for b in brands)
+        brand_names_str = "QUALQUER MARCA (Descoberta Aberta)" if discover_all_brands else ", ".join(b["name"] for b in brands)
         range_txt = f" | Trecho: {format_timestamp(win_start)}-{format_timestamp(win_end)}" if (win_start > 0 or win_end < total_dur - 1) else ""
         self.logger.log(
             f"Varredura iniciada: '{video_meta['name']}' | Marcas: [{brand_names_str}] | Motor: {engine_mode.upper()} | "
@@ -522,12 +531,22 @@ class HybridScanEngine:
             )
             if engine_mode == "local":
                 raw_d = self.local_detector.detect_frame(
-                    work_f, brands, min_confidence=min_conf, skip_upside_down=skip_upside_down, intra_threads=intra_threads
+                    work_f,
+                    brands,
+                    min_confidence=min_conf,
+                    skip_upside_down=skip_upside_down,
+                    intra_threads=intra_threads,
+                    discover_all=discover_all_brands,
                 )
                 return f_idx, ts_s, f_bgr, sharp, s_delta, work_f, up_sc, self._rescale_boxes(raw_d, up_sc, f_bgr.shape[1], f_bgr.shape[0]), False
             if engine_mode == "hybrid":
                 raw_d = self.local_detector.detect_frame(
-                    work_f, brands, min_confidence=hybrid_low, skip_upside_down=skip_upside_down, intra_threads=intra_threads
+                    work_f,
+                    brands,
+                    min_confidence=hybrid_low,
+                    skip_upside_down=skip_upside_down,
+                    intra_threads=intra_threads,
+                    discover_all=discover_all_brands,
                 )
                 scaled = self._rescale_boxes(raw_d, up_sc, f_bgr.shape[1], f_bgr.shape[0])
                 conf_d = [d for d in scaled if d["confidence"] >= max(min_conf, hybrid_high)]
@@ -557,7 +576,7 @@ class HybridScanEngine:
                     gemini_queue.append((f_idx, ts_s, work_f, up_sc))
                 if len(gemini_queue) >= gem_batch_size and gemini_frames_sent < gem_max_frames:
                     gemini_frames_sent += self._flush_gemini_batch(
-                        gemini_queue, brands, min_conf, last_brand_ts, dedup_interval, user
+                        gemini_queue, brands, min_conf, last_brand_ts, dedup_interval, user, discover_all_brands
                     )
                     gemini_queue.clear()
 
@@ -569,7 +588,7 @@ class HybridScanEngine:
                     )
                     last_preview_emit = now_wall
 
-                if stop_after_per_brand > 0:
+                if stop_after_per_brand > 0 and not discover_all_brands and brands:
                     with self._lock:
                         counts = self._progress.get("brand_counts") or {}
                         if all(counts.get(b["name"], 0) >= stop_after_per_brand for b in brands):
@@ -643,7 +662,7 @@ class HybridScanEngine:
 
             if gemini_queue and not self._stop_event.is_set():
                 gemini_frames_sent += self._flush_gemini_batch(
-                    gemini_queue, brands, min_conf, last_brand_ts, dedup_interval, user
+                    gemini_queue, brands, min_conf, last_brand_ts, dedup_interval, user, discover_all_brands
                 )
                 gemini_queue.clear()
 
@@ -678,7 +697,7 @@ class HybridScanEngine:
                         "video_name": video_meta["name"],
                         "video_path": video_meta["path"],
                         "source_type": "local",
-                        "brands": [b["name"] for b in brands],
+                        "brands": list(self._progress.get("brand_counts", {}).keys()) if discover_all_brands else [b["name"] for b in brands],
                         "engine_mode": engine_mode,
                         "status": final_state,
                         "frames_analyzed": analyzed_count,
@@ -718,10 +737,13 @@ class HybridScanEngine:
         last_brand_ts: Dict[int, float],
         dedup_interval: float,
         user: str,
+        discover_all_brands: bool = False,
     ) -> int:
         payload = [(fidx, ts, img) for (fidx, ts, img, _) in queue_items]
         try:
-            res_map, usage = self.gemini_detector.detect_frames_batch(payload, brands, min_confidence=min_conf)
+            res_map, usage = self.gemini_detector.detect_frames_batch(
+                payload, brands, min_confidence=min_conf, discover_all=discover_all_brands
+            )
             with self._lock:
                 self._progress["tokens_in"] += usage.get("tokens_in", 0)
                 self._progress["tokens_out"] += usage.get("tokens_out", 0)
@@ -775,6 +797,32 @@ class HybridScanEngine:
         frame_saved = False
 
         for det in detections:
+            # No modo descoberta aberta, agrupa variações mínimas de OCR (ex: SUPERBET e SUPERBETI) sob o mesmo rótulo
+            if det.get("is_discovered"):
+                d_norm = normalize_brand_text(det["brand_name"]).replace(" ", "")
+                with self._lock:
+                    merged = None
+                    for reg in self._discovered_registry:
+                        if reg["norm"] == d_norm or (
+                            abs(len(reg["norm"]) - len(d_norm)) <= 2 and fuzz.ratio(reg["norm"], d_norm) >= 84.0
+                        ):
+                            merged = reg
+                            break
+                    if merged:
+                        det = dict(det)
+                        det["brand_id"] = merged["brand_id"]
+                        det["brand_name"] = merged["brand_name"]
+                        det["color"] = merged["color"]
+                    else:
+                        self._discovered_registry.append(
+                            {
+                                "norm": d_norm,
+                                "brand_id": int(det["brand_id"]),
+                                "brand_name": det["brand_name"],
+                                "color": det.get("color", "#F59E0B"),
+                            }
+                        )
+
             bid = int(det["brand_id"])
             # Evita spam de frames idênticos para a mesma marca em intervalo curto
             if bid in last_brand_ts and abs(ts_sec - last_brand_ts[bid]) < dedup_interval:

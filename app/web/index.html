@@ -56,7 +56,7 @@
       </form>
 
       <div class="login-footer">
-        <span id="login-version-label">v1.1.5</span>
+        <span id="login-version-label">v1.1.6</span>
         <span>•</span>
         <span id="login-hw-label">Processamento Local</span>
       </div>
@@ -110,7 +110,7 @@
 
       <div class="topbar-right">
         <button id="topbar-update-pill" class="update-pill" title="Versão instalada — Clique para verificar ou aplicar atualizações">
-          <span id="topbar-ver-text">v1.1.5</span>
+          <span id="topbar-ver-text">v1.1.6</span>
           <span id="topbar-upd-action">🔄</span>
         </button>
         <div id="topbar-hw-badge" class="hw-pill" title="Aceleração local desta estação">CPU</div>
@@ -152,17 +152,30 @@
           </div>
 
           <div class="deck-group brands-group">
-            <label class="deck-label">2. Marcas para Localizar (1 ou várias)</label>
+            <div class="deck-label-row">
+              <label class="deck-label">2. Marcas para Localizar <span id="selected-brands-count-badge" class="mini-count-pill">0</span></label>
+              <label class="discover-toggle" title="Quando ativado, varre todas as marcas visíveis no vídeo automaticamente (sem precisar selecionar manualmente)">
+                <input id="chk-discover-all-brands" type="checkbox" />
+                <span class="toggle-slider"></span>
+                <span class="toggle-text">🌐 Qualquer marca</span>
+              </label>
+            </div>
             <div class="multi-brand-box">
-              <div id="selected-brands-chips" class="chips-wrap">
-                <span class="placeholder-txt">Selecione marcas abaixo...</span>
+              <div id="discover-all-banner" class="discover-all-banner hidden">
+                <span>🌐 <strong>Modo Descoberta Aberta ativo:</strong> o motor varrerá <strong>todas as marcas</strong> que aparecerem no vídeo (usando seu catálogo como referência + novas marcas descobertas).</span>
               </div>
-              <div class="brand-picker-row">
-                <input id="process-brand-search" type="text" placeholder="Filtrar ou clicar para adicionar marcas..." />
-                <button id="btn-select-all-brands" class="btn btn-ghost btn-xs" title="Selecionar todas ativas">Todas</button>
-                <button id="btn-clear-brands" class="btn btn-ghost btn-xs" title="Limpar seleção">Limpar</button>
+              <div id="manual-brand-picker-wrap" class="manual-brand-picker-wrap">
+                <div id="selected-brands-chips" class="chips-wrap" title="Arraste marcas para cá ou clique nas marcas abaixo">
+                  <span class="placeholder-txt">Selecione ou arraste marcas abaixo...</span>
+                </div>
+                <div class="brand-picker-row">
+                  <input id="process-brand-search" type="text" placeholder="Buscar marca (Enter adiciona)..." />
+                  <button id="btn-open-brand-picker" type="button" class="btn btn-secondary btn-xs" title="Abrir seletor escalável com arrastar e soltar (ideal para dezenas/centenas de marcas)">📋 Catálogo</button>
+                  <button id="btn-select-all-brands" type="button" class="btn btn-ghost btn-xs" title="Selecionar todas ativas">Todas</button>
+                  <button id="btn-clear-brands" type="button" class="btn btn-ghost btn-xs" title="Limpar seleção">Limpar</button>
+                </div>
+                <div id="available-brands-pills" class="available-brands-list"></div>
               </div>
-              <div id="available-brands-pills" class="available-brands-list"></div>
             </div>
           </div>
 
@@ -693,7 +706,7 @@
                 </div>
               </div>
               <div id="updater-status-box" class="updater-box">
-                <div>Versão instalada: <strong id="upd-cur-ver">v1.1.5</strong></div>
+                <div>Versão instalada: <strong id="upd-cur-ver">v1.1.6</strong></div>
                 <div id="upd-msg" class="muted small">Clique em verificar para consultar o GitHub.</div>
                 <div id="upd-progress-wrap" class="progress-bar-track hidden" style="margin-top:6px;">
                   <div id="upd-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
@@ -1258,7 +1271,7 @@
         <div class="cost-hero" style="grid-template-columns: 1fr 1fr;">
           <div class="cost-card">
             <span>Versão Instalada</span>
-            <strong id="m-upd-cur">v1.1.5</strong>
+            <strong id="m-upd-cur">v1.1.6</strong>
           </div>
           <div class="cost-card accent">
             <span>Versão no GitHub</span>
@@ -1334,6 +1347,43 @@
         <button id="btn-m-exp-reveal" type="button" class="btn btn-secondary">📂 Mostrar na Pasta</button>
         <button id="btn-m-exp-save-as" type="button" class="btn btn-secondary">💾 Salvar Cópia...</button>
         <button id="btn-m-exp-open" type="button" class="btn btn-success">📄 Abrir PDF Agora</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 8: SELETOR ESCALÁVEL DE MARCAS (DUAL-LIST + DRAG & DROP) ==================== -->
+  <div id="modal-brand-picker" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-lg" style="max-width: 840px;">
+      <div class="modal-header">
+        <div>
+          <h3>📋 Catálogo de Marcas — Escolher ou Arrastar para Varredura</h3>
+          <p class="muted small">Clique em qualquer marca ou arraste entre as colunas. Preparado para catálogos com centenas de marcas.</p>
+        </div>
+        <button class="btn-icon modal-close" data-close="modal-brand-picker">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="dual-brand-grid">
+          <div class="dual-col">
+            <div class="dual-col-head">
+              <strong>Disponíveis (<span id="bp-avail-count">0</span>)</strong>
+              <button id="bp-add-filtered" type="button" class="btn btn-ghost btn-xs" title="Adicionar todas as marcas filtradas à varredura">Selecionar filtradas →</button>
+            </div>
+            <input id="bp-search-avail" type="text" class="dual-search" placeholder="🔎 Filtrar marcas disponíveis (nome ou alias)..." />
+            <div id="bp-avail-list" class="dual-list" data-dropzone="avail"></div>
+          </div>
+          <div class="dual-col dual-col-selected">
+            <div class="dual-col-head">
+              <strong>Selecionadas para Varredura (<span id="bp-sel-count">0</span>)</strong>
+              <button id="bp-clear-all" type="button" class="btn btn-ghost btn-xs" title="Remover todas as marcas selecionadas">← Limpar todas</button>
+            </div>
+            <input id="bp-search-sel" type="text" class="dual-search" placeholder="🔎 Filtrar marcas selecionadas..." />
+            <div id="bp-sel-list" class="dual-list" data-dropzone="sel"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content: space-between; align-items: center;">
+        <span id="bp-footer-summary" class="muted small">0 marcas selecionadas</span>
+        <button id="btn-bp-done" type="button" class="btn btn-primary">✅ Aplicar Seleção</button>
       </div>
     </div>
   </div>

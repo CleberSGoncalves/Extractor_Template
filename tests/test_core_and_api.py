@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from app.api.server import create_app
 from app.core.auth_ad import DEFAULT_LOCAL_ADMIN_PASS, DEFAULT_LOCAL_ADMIN_USER, normalize_username
 from app.core.auto_updater import parse_semver
-from app.vision.local_detector import normalize_brand_text, score_text_against_brand
+from app.vision.local_detector import extract_discovered_brand, normalize_brand_text, score_text_against_brand
 from app.vision.template_exporter import sanitize_folder_token
 
 
@@ -90,6 +90,22 @@ def test_unit_helpers():
     assert score_text_against_brand("betnacionalgetnacnal", ["Betnacional"])[0] >= 90.0
     assert score_text_against_brand("LISUPERRETE", ["Superbet"])[0] >= 75.0
     assert score_text_against_brand("ASSAI ATACADISTA", ["Assaí"])[0] >= 90.0
+    # Marcas longas distintivas (ex: quartzolite) mesmo parcialmente cortadas ou com ruído 0/1/5 em vídeo 240p
+    assert score_text_against_brand("QUARTZOLITE", ["quartzolite"])[0] >= 95.0
+    assert score_text_against_brand("QUARTZO", ["quartzolite"])[0] >= 80.0
+    assert score_text_against_brand("OUARTZOL", ["quartzolite"])[0] >= 74.0
+    assert score_text_against_brand("QUARTZ0L1TE", ["quartzolite"])[0] >= 95.0
+    assert score_text_against_brand("WEBER QUARTZOLITE", ["quartzolite"])[0] >= 90.0
+
+    # Filtro de descoberta aberta ("Localizar qualquer marca")
+    assert extract_discovered_brand("SUPERBET", (50, 200, 220, 250), 640, 360, 0.92) == "SUPERBET"
+    assert extract_discovered_brand("1XBET", (50, 200, 220, 250), 640, 360, 0.90) == "1XBET"
+    assert extract_discovered_brand("QUARTZOLITE", (50, 200, 220, 250), 640, 360, 0.88) == "QUARTZOLITE"
+    assert extract_discovered_brand("SP1-PR1-24/09/25 13:07:23-GSP", (5, 5, 400, 32), 640, 360, 0.98) is None
+    assert extract_discovered_brand("2170", (50, 200, 120, 240), 640, 360, 0.95) is None
+    assert extract_discovered_brand("XC01477", (50, 200, 140, 240), 640, 360, 0.91) is None
+    assert extract_discovered_brand("SPORT", (50, 200, 140, 240), 640, 360, 0.95) is None
+    assert extract_discovered_brand("ZACAOSCCSNONDAPENDE", (50, 200, 300, 240), 640, 360, 0.80) is None
 
 
 def test_auth_protection_and_login(client):
@@ -526,3 +542,67 @@ def test_v110_pdf_report_batch_queue_and_dashboard_history(client):
     assert d["templates_on_disk"] >= 4
     assert len(d["recent_jobs"]) >= 2
     assert len(d["top_brands"]) >= 2
+
+
+def test_v116_discover_all_brands_mode(client):
+    """Valida modo 'Localizar qualquer marca' (brand_ids=[], discover_all_brands=True) descobrindo marcas não cadastradas."""
+    tc, tmp_path = client
+    headers = _login(tc)
+
+    # Cadastra apenas 1 marca (Havaianas) e NÃO cadastra 'QUARTZOLITE' nem 'ITAU'
+    tc.post("/api/brands", headers=headers, json={"name": "Havaianas"})
+
+    # Cria vídeo curto com HAVAIANAS (cadastrada) e QUARTZOLITE (não cadastrada!)
+    vid_path = tmp_path / "discover_all_test.mp4"
+    w, h, fps = 640, 360, 10
+    writer = cv2.VideoWriter(str(vid_path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    for i in range(24):
+        frame = np.zeros((h, w, 3), dtype=np.uint8)
+        frame[:, :] = (35, 110, 40)
+        cv2.rectangle(frame, (0, 0), (w, 120), (20, 25, 35), -1)
+        # Simula header técnico no topo (deve ser ignorado pela descoberta!)
+        cv2.putText(frame, "SP1-PR1-24/09/25 13:07:23-GSP", (10, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+        if i < 12:
+            cv2.rectangle(frame, (80, 42), (560, 112), (255, 255, 255), -1)
+            cv2.putText(frame, "HAVAIANAS", (125, 95), cv2.FONT_HERSHEY_SIMPLEX, 1.9, (20, 30, 210), 5, cv2.LINE_AA)
+        else:
+            # Simula troca de placa LED (fundo amarelo vibrante estilo Quartzolite)
+            cv2.rectangle(frame, (30, 42), (610, 112), (30, 220, 250), -1)
+            cv2.putText(frame, "QUARTZOLITE", (65, 95), cv2.FONT_HERSHEY_SIMPLEX, 1.7, (15, 70, 15), 5, cv2.LINE_AA)
+            cv2.rectangle(frame, (0, 200), (640, 360), (25, 95, 55), -1)
+        cv2.circle(frame, (100 + i * 18, 250), 16, (255, 255, 255), -1)
+        writer.write(frame)
+    writer.release()
+
+    # Inicia varredura com brand_ids=[] e discover_all_brands=True
+    r = tc.post(
+        "/api/scan/start",
+        headers=headers,
+        json={
+            "video_path": str(vid_path),
+            "source_type": "local",
+            "brand_ids": [],
+            "discover_all_brands": True,
+            "engine_mode": "local",
+            "sample_fps": 2.0,
+        },
+    )
+    assert r.status_code == 200, r.text
+    snap = {}
+    for _ in range(120):
+        snap = tc.get("/api/scan/state", headers=headers).json()
+        if snap["state"] in ("completed", "error", "cancelled"):
+            break
+        time.sleep(0.2)
+
+    assert snap["state"] == "completed", snap
+    assert snap["discover_all_brands"] is True
+    found_names = {d["brand_name"].lower() for d in snap["detections"]}
+    assert "havaianas" in found_names, f"Marca cadastrada não encontrada: {found_names}"
+    assert any("quartz" in n for n in found_names), f"Marca não cadastrada QUARTZOLITE não descoberta: {found_names}"
+    assert not any("sp1" in n for n in found_names), f"Header técnico vazou na descoberta: {found_names}"
+
+    # Gera templates inclusive da marca descoberta automaticamente!
+    gen = tc.post("/api/scan/generate-templates", headers=headers, json={"export_yolo": False})
+    assert gen.status_code == 200, gen.text
+    assert gen.json()["result"]["total_saved"] >= 2

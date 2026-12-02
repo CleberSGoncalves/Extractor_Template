@@ -1,10 +1,10 @@
 {
   "app_name": "Extractor Template",
   "organization": "IBOPE Repucom",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "release_date": "2026-12-01",
   "repo": "CleberSGoncalves/Extractor_Template",
-  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.5/Extractor_Template.zip",
-  "sha256": "8f7ba8c52e0fea481d3ce1d081732a62b411f0d357f347fd256f7e46b394721b",
-  "release_notes": "v1.1.5: Exportacao nativa de Relatorio PDF e Pacote ZIP com salvamento automatico na pasta local relatorios/ e modal de confirmacao exibindo o caminho exato salvo + botoes Abrir PDF Agora, Mostrar na Pasta (Explorer), Copiar Caminho e Salvar Copia em Outro Local."
+  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.6/Extractor_Template.zip",
+  "sha256": "f72f0378c9db4267cbcffdb2e7832d1a0ec7503ece9a2a1862007cb09bcb9b1b",
+  "release_notes": "v1.1.6: Nova chave 'Localizar qualquer marca' (descoberta aberta de marcas no Local ONNX, Hibrido, Gemini e Fila em Lote com filtro anti-placar/cabecalho), novo Seletor Escalavel de Marcas (Catalogo Dual-List com busca rapida e Drag & Drop preparado para centenas de marcas) e melhoria de deteccao em marcas longas distintivas como quartzolite (suporte a recortes parciais e normalizacao de ruido OCR 0/1/5 mantendo blindagem anti-colisao 1xBet != Betano)."
 }

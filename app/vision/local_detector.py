@@ -28,6 +28,162 @@ def normalize_brand_text(text: str) -> str:
 # Radicais genéricos muito comuns em placas esportivas (evita colisão ex: 1xBet != Betano != Superbet)
 GENERIC_BRAND_ROOTS = ("bet", "bank", "banco", "store", "sport", "sports", "brasil", "play", "club", "casa")
 
+# Paleta de cores para marcas descobertas dinamicamente no modo "Localizar qualquer marca"
+DISCOVERED_BRAND_COLORS = (
+    "#F59E0B",
+    "#EC4899",
+    "#8B5CF6",
+    "#14B8A6",
+    "#F97316",
+    "#84CC16",
+    "#38BDF8",
+    "#E879F9",
+    "#FB7185",
+    "#22C55E",
+)
+
+# Palavras comuns de placar/GC de transmissão esportiva que NÃO são marcas comerciais
+DISCOVERY_STOPWORDS = {
+    "live",
+    "ao vivo",
+    "aovivo",
+    "replay",
+    "intervalo",
+    "fim de jogo",
+    "fimdejogo",
+    "placar",
+    "tempo",
+    "posse",
+    "chutes",
+    "faltas",
+    "escanteios",
+    "impedimentos",
+    "estatisticas",
+    "escalacao",
+    "substituicao",
+    "arbitro",
+    "tecnico",
+    "cartao",
+    "amarelo",
+    "vermelho",
+    "penalti",
+    "gols",
+    "gol",
+    "campeonato",
+    "brasileiro",
+    "brasileirao",
+    "rodada",
+    "classificacao",
+    "estadio",
+    "arena",
+    "sport",
+    "corinthians",
+    "palmeiras",
+    "flamengo",
+    "sao paulo",
+    "saopaulo",
+    "gremio",
+    "internacional",
+    "vasco",
+    "botafogo",
+    "fluminense",
+    "cruzeiro",
+    "atletico",
+    "santos",
+    "bahia",
+    "fortaleza",
+    "vitoria",
+    "juventude",
+    "mirassol",
+    "ceara",
+    "bragantino",
+}
+
+_OCR_DIGIT_TO_LETTER = str.maketrans("015", "ois")
+
+
+def discovered_brand_color(brand_name: str) -> str:
+    key = normalize_brand_text(brand_name).replace(" ", "")
+    h = sum((i + 1) * ord(ch) for i, ch in enumerate(key))
+    return DISCOVERED_BRAND_COLORS[h % len(DISCOVERED_BRAND_COLORS)]
+
+
+def discovered_brand_id(brand_name: str) -> int:
+    key = normalize_brand_text(brand_name).replace(" ", "")
+    h = sum((i + 7) * ord(ch) for i, ch in enumerate(key)) % 900000
+    return -(1000 + h)
+
+
+def extract_discovered_brand(
+    raw_text: str,
+    box: Tuple[int, int, int, int],
+    frame_w: int,
+    frame_h: int,
+    ocr_score: float,
+) -> Optional[str]:
+    """
+    Avalia se um texto detectado pelo OCR parece ser uma marca comercial real (placa de estádio,
+    camisa, backdrop, patrocínio) filtrando relógios/headers de transmissão, placares e ruído OCR.
+    Retorna o nome limpo para exibição ou None se for ruído/GC.
+    """
+    if ocr_score < 0.62:
+        return None
+    txt = (raw_text or "").strip()
+    if not txt:
+        return None
+
+    # Filtra cabeçalho técnico no topo da transmissão (ex: "SP1-PR1-24/09/25 13:07:23-GSP")
+    _, y1, _, y2 = box
+    if frame_h > 0 and y2 < int(frame_h * 0.14):
+        if re.search(r"\d{2}[/:.-]\d{2}", txt) or "sp1" in txt.lower() or "pr1" in txt.lower() or "gsp" in txt.lower():
+            return None
+
+    # Rejeita datas, horários, placares, formações (4-3-3) e códigos seriais
+    if re.search(r"\d{2}[/:]\d{2}", txt):
+        return None
+    if re.fullmatch(r"[\d\s\-xX.:/]+", txt):
+        return None
+
+    norm = normalize_brand_text(txt)
+    if not norm or norm in DISCOVERY_STOPWORDS:
+        return None
+    compact = norm.replace(" ", "")
+    if compact in DISCOVERY_STOPWORDS:
+        return None
+
+    # Tamanho razoável para nome de marca (evita lixo de 1-3 letras ou faixas embaralhadas gigantes)
+    if len(compact) < 4 or len(compact) > 20:
+        return None
+    if len(txt.split()) > 3:
+        return None
+
+    # Precisa ter predominância de letras (evita códigos tipo XC01477, X067, 2170)
+    alpha_chars = [c for c in compact if c.isalpha()]
+    digit_chars = [c for c in compact if c.isdigit()]
+    if len(alpha_chars) < 3:
+        return None
+    if len(digit_chars) > len(alpha_chars):
+        return None
+    if re.match(r"^[a-z]{1,2}\d{3,}$", compact):
+        return None
+
+    # Checagem fonética simples: evita sopa de consoantes de OCR borrado (ex: ZACAOSCCSNONDAPENDE)
+    vowels = sum(1 for c in alpha_chars if c in "aeiouy")
+    v_ratio = vowels / float(len(alpha_chars))
+    if v_ratio < 0.16 or v_ratio > 0.80:
+        return None
+    if re.search(r"[^aeiouy\d]{5,}", compact):
+        return None
+
+    # Limpa pontuação nas bordas mantendo pontos/hífens internos válidos (ex: 7K.BET.BR)
+    cleaned = re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", txt).strip()
+    if len(cleaned) < 4:
+        return None
+    # Normaliza capitalização amigável (siglas/placas curtas em MAIÚSCULO, palavras comuns Capitalizadas)
+    if cleaned.isupper() and len(cleaned) <= 12:
+        return cleaned
+    return " ".join(w.upper() if len(w) <= 3 else w.capitalize() for w in cleaned.split())
+
 
 def _extract_distinctive_part(norm_compact: str) -> str:
     """De 'betano' retorna 'ano'; de 'superbet' retorna 'super'; de 'betnacional' retorna 'nacional'."""
@@ -61,15 +217,17 @@ def score_text_against_brand(ocr_text: str, brand_terms: List[str]) -> Tuple[flo
     """
     Compara um texto detectado pelo OCR contra o nome e aliases de uma marca.
     Protege contra falsos positivos em textos curtos e contra colisão de radicais genéricos
-    (ex: nunca confunde 'XBET' / '1XBET' / '7KBET' com 'Betano' ou 'Superbet').
+    (ex: nunca confunde 'XBET' / '1XBET' / '7KBET' com 'Betano' ou 'Superbet'),
+    enquanto preserva alta sensibilidade para marcas longas/distintivas (ex: 'quartzolite')
+    mesmo quando parcialmente cortadas ou com troca de dígitos parecidos (0/O, 1/I, 5/S).
     Retorna (score_0_100, termo_casado).
     """
     norm_ocr = normalize_brand_text(ocr_text)
     if not norm_ocr or len(norm_ocr) < 2:
         return 0.0, ""
 
-    ocr_compact = norm_ocr.replace(" ", "")
-    ocr_tokens = norm_ocr.split()
+    ocr_compact_raw = norm_ocr.replace(" ", "")
+    ocr_tokens_raw = norm_ocr.split()
     best_score = 0.0
     best_term = ""
 
@@ -80,8 +238,18 @@ def score_text_against_brand(ocr_text: str, brand_terms: List[str]) -> Tuple[flo
         t_compact = norm_t.replace(" ", "")
         t_len = len(t_compact)
 
+        # Se a marca não contém números (ex: quartzolite, Assaí, Betano), normaliza ruídos OCR 0->o, 1->i, 5->s
+        if t_compact.isalpha():
+            ocr_compact = ocr_compact_raw.translate(_OCR_DIGIT_TO_LETTER)
+            ocr_tokens = [tok.translate(_OCR_DIGIT_TO_LETTER) for tok in ocr_tokens_raw]
+            norm_ocr_cmp = norm_ocr.translate(_OCR_DIGIT_TO_LETTER)
+        else:
+            ocr_compact = ocr_compact_raw
+            ocr_tokens = ocr_tokens_raw
+            norm_ocr_cmp = norm_ocr
+
         # 1) Match exato inteiro
-        if norm_t == norm_ocr or t_compact == ocr_compact:
+        if norm_t == norm_ocr_cmp or t_compact == ocr_compact:
             return 100.0, term
 
         # 2) Termos muito curtos (<= 4 chars, ex: Itaú, Alfa, Brax): exige match de palavra inteira
@@ -97,11 +265,11 @@ def score_text_against_brand(ocr_text: str, brand_terms: List[str]) -> Tuple[flo
             continue
 
         # 3) Substring exata completa (ex: 'betnacional' dentro de 'betnacionalgetnacnal')
+        distinctive = _extract_distinctive_part(t_compact)
         if t_compact in ocr_compact:
             score = 96.0
         else:
             # Trava anti-colisão de radicais genéricos (ex: 'bet' em Betano vs 1xBet / Superbet / 7kBet)
-            distinctive = _extract_distinctive_part(t_compact)
             if distinctive:
                 dist_score = _best_window_ratio(distinctive, ocr_compact)
                 # Para parte distintiva curta (ex: 'ano' de Betano), exige match quase exato (>= 80%);
@@ -110,18 +278,31 @@ def score_text_against_brand(ocr_text: str, brand_terms: List[str]) -> Tuple[flo
                 if dist_score < min_dist:
                     continue
 
-            # Se o texto OCR é menor que o nome da marca, compara palavra inteira (nunca partial_ratio!)
+            # Se o texto OCR é menor que o nome da marca:
             if len(ocr_compact) < t_len:
-                if len(ocr_compact) / float(t_len) < 0.72:
-                    continue
-                score = float(fuzz.ratio(ocr_compact, t_compact))
+                len_ratio = len(ocr_compact) / float(t_len)
+                # Para marcas longas e distintivas (>= 8 letras, sem radical genérico, ex: 'quartzolite'),
+                # aceita recorte parcial nítido da placa (ex: 'QUARTZO', 'OUARTZOL', 'RTZOLITE')
+                if not distinctive and t_len >= 8 and len(ocr_compact) >= 6 and len_ratio >= 0.54:
+                    p_score = float(fuzz.partial_ratio(ocr_compact, t_compact))
+                    r_full = float(fuzz.ratio(ocr_compact, t_compact))
+                    if p_score >= 84.0:
+                        score = max(r_full, p_score * (0.84 + 0.16 * len_ratio))
+                    else:
+                        score = r_full
+                else:
+                    if len_ratio < 0.72:
+                        continue
+                    score = float(fuzz.ratio(ocr_compact, t_compact))
             else:
                 # Se o texto OCR é maior (ex: placa repetida ou frase), usa janela deslizante do tamanho da marca
                 r_win = _best_window_ratio(t_compact, ocr_compact)
                 r_tok = max((float(fuzz.ratio(tok, t_compact)) for tok in ocr_tokens), default=0.0)
-                score = max(r_win * 0.96, r_tok)
+                win_factor = 0.98 if (not distinctive and t_len >= 8) else 0.96
+                score = max(r_win * win_factor, r_tok)
 
-        if score >= 76.0 and score > best_score:
+        min_accept = 74.0 if (not distinctive and t_len >= 8) else 76.0
+        if score >= min_accept and score > best_score:
             best_score = score
             best_term = term
 
@@ -298,15 +479,16 @@ class LocalBrandDetector:
         min_confidence: float = 55.0,
         skip_upside_down: bool = True,
         intra_threads: int = 2,
+        discover_all: bool = False,
     ) -> List[Dict[str, Any]]:
-        """Executa detecção multi-marca no frame (retorna coordenadas no espaço do frame recebido)."""
-        if frame_bgr is None or frame_bgr.size == 0 or not brands:
+        """Executa detecção multi-marca no frame (suporta busca específica ou descoberta aberta de qualquer marca)."""
+        if frame_bgr is None or frame_bgr.size == 0 or (not brands and not discover_all):
             return []
 
         fh, fw = frame_bgr.shape[:2]
         raw_detections: List[Dict[str, Any]] = []
 
-        # 1) OCR Neural (RapidOCR ONNX) + Fuzzy Matching para todas as marcas selecionadas
+        # 1) OCR Neural (RapidOCR ONNX) + Fuzzy Matching para marcas cadastradas (+ descoberta aberta se ativo)
         ocr = self._get_ocr(skip_upside_down=skip_upside_down, intra_threads=intra_threads)
         if ocr is not None:
             try:
@@ -320,6 +502,7 @@ class LocalBrandDetector:
                         ys = [p[1] for p in poly]
                         box = clamp_box((int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))), fw, fh)
 
+                        matched_known = False
                         for brand in brands:
                             terms = [brand["name"]] + list(brand.get("aliases") or [])
                             sim_score, matched_term = score_text_against_brand(text, terms)
@@ -328,6 +511,7 @@ class LocalBrandDetector:
                             # Confiança combinada: 65% similaridade textual + 35% confiança neural do OCR
                             combined_conf = round(sim_score * 0.65 + (ocr_score * 100.0) * 0.35, 1)
                             if combined_conf >= min_confidence:
+                                matched_known = True
                                 raw_detections.append(
                                     {
                                         "brand_id": brand["id"],
@@ -340,11 +524,32 @@ class LocalBrandDetector:
                                         "matched_text": f"{text.strip()} (~{matched_term})",
                                     }
                                 )
+
+                        # Modo "Localizar qualquer marca": captura marcas visíveis ainda não cadastradas
+                        if discover_all and not matched_known:
+                            disc_name = extract_discovered_brand(text, box, fw, fh, ocr_score)
+                            if disc_name:
+                                disc_conf = round(min(96.0, ocr_score * 100.0), 1)
+                                if disc_conf >= min_confidence:
+                                    raw_detections.append(
+                                        {
+                                            "brand_id": discovered_brand_id(disc_name),
+                                            "brand_name": disc_name,
+                                            "color": discovered_brand_color(disc_name),
+                                            "box": box,
+                                            "confidence": disc_conf,
+                                            "method": "ocr_discovery",
+                                            "placement": "marca_descoberta",
+                                            "matched_text": f"{text.strip()} (Descoberta)",
+                                            "is_discovered": True,
+                                        }
+                                    )
             except Exception as exc:
                 self.logger.log(f"Erro no OCR local do frame: {exc}", "WARNING", "VISION")
 
         # 2) Matching visual por imagens de referência (se cadastradas)
-        raw_detections.extend(self._detect_by_reference_logos(frame_bgr, brands, min_confidence))
+        if brands:
+            raw_detections.extend(self._detect_by_reference_logos(frame_bgr, brands, min_confidence))
 
         # 3) NMS por marca para eliminar caixas duplicadas sobrepostas
         return self._nms_per_brand(raw_detections)

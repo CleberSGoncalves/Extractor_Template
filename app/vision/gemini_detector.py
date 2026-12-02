@@ -159,16 +159,19 @@ class GeminiBrandDetector:
         frames_payload: List[Tuple[int, float, np.ndarray]],
         brands: List[Dict[str, Any]],
         min_confidence: float = 55.0,
+        discover_all: bool = False,
     ) -> Tuple[Dict[int, List[Dict[str, Any]]], Dict[str, int]]:
         """
-        Analisa um lote de frames [(frame_idx, timestamp_sec, frame_bgr), ...] buscando todas as marcas.
+        Analisa um lote de frames [(frame_idx, timestamp_sec, frame_bgr), ...] buscando marcas selecionadas
+        ou todas as marcas visíveis (quando discover_all=True).
         Retorna (mapa frame_idx -> lista de detecções, {"tokens_in": ..., "tokens_out": ...}).
         """
         api_key = self.config.get_gemini_api_key()
-        if not api_key or not frames_payload or not brands:
+        if not api_key or not frames_payload or (not brands and not discover_all):
             return {}, {"tokens_in": 0, "tokens_out": 0}
 
         from google.genai import types
+        from app.vision.local_detector import discovered_brand_color, discovered_brand_id
 
         model = self.config.get_settings().get("gemini", {}).get("model", "gemini-2.5-flash")
         client = self._build_client(api_key)
@@ -183,21 +186,44 @@ class GeminiBrandDetector:
             alias_txt = f" (variações: {', '.join(aliases)})" if aliases else ""
             brand_desc_lines.append(f"- {b['name']}{alias_txt}")
 
-        prompt = (
-            "Você é um especialista sênior em visão computacional esportiva da IBOPE Repucom.\n"
-            "Analise cada imagem enviada na ordem (frame_slot 0, 1, 2, ...) e localize TODAS as aparições das seguintes marcas:\n"
-            + "\n".join(brand_desc_lines)
-            + "\n\n"
-            "Procure marcas em camisas, placas de LED de estádio, backdrops de entrevista, patrocínios de campo, banners/GC de TV e overlays.\n"
-            "REGRAS ESTRITAS:\n"
-            "1. Retorne APENAS JSON válido no formato:\n"
-            '{"detections": [{"frame_slot": 0, "brand": "NomeExatoDaLista", "box_2d": [ymin, xmin, ymax, xmax], "confidence": 92, "placement": "placa_estadio|camisa|backdrop|gc_tv|campo|outro"}]}\n'
-            "2. As coordenadas box_2d DEVEM estar normalizadas inteiras entre 0 e 1000 ([ymin, xmin, ymax, xmax]) ajustadas firmemente ao logotipo/marca.\n"
-            "3. Só inclua detecções reais com confiança >= "
-            + str(int(min_confidence))
-            + ". Se nenhuma marca da lista aparecer, retorne {\"detections\": []}.\n"
-            "4. Use exatamente o nome principal da marca conforme listado acima."
-        )
+        if discover_all:
+            known_hint = (
+                "Se a marca corresponder a alguma das marcas já cadastradas abaixo, use exatamente o nome dela:\n"
+                + "\n".join(brand_desc_lines)
+                + "\nCaso contrário, informe o nome comercial limpo e oficial da marca visível (ex: '1xBet', 'Superbet', 'Adidas', 'Umbro', 'Assaí', 'Quartzolite').\n\n"
+                if brand_desc_lines
+                else ""
+            )
+            prompt = (
+                "Você é um especialista sênior em visão computacional esportiva da IBOPE Repucom.\n"
+                "Analise cada imagem enviada na ordem (frame_slot 0, 1, 2, ...) e localize TODAS as marcas comerciais, patrocinadores e logotipos visíveis (modo descoberta aberta).\n"
+                + known_hint
+                + "Procure marcas em camisas, placas de LED de estádio, backdrops de entrevista, patrocínios de campo, banners/GC de TV e overlays.\n"
+                "IGNORE nomes de clubes/times, placares, relógios, datas e cabeçalhos técnicos de transmissão.\n"
+                "REGRAS ESTRITAS:\n"
+                "1. Retorne APENAS JSON válido no formato:\n"
+                '{"detections": [{"frame_slot": 0, "brand": "NomeDaMarca", "box_2d": [ymin, xmin, ymax, xmax], "confidence": 92, "placement": "placa_estadio|camisa|backdrop|gc_tv|campo|outro"}]}\n'
+                "2. As coordenadas box_2d DEVEM estar normalizadas inteiras entre 0 e 1000 ([ymin, xmin, ymax, xmax]) ajustadas firmemente ao logotipo/marca.\n"
+                "3. Só inclua detecções reais com confiança >= "
+                + str(int(min_confidence))
+                + '. Se nenhuma marca comercial aparecer, retorne {"detections": []}.'
+            )
+        else:
+            prompt = (
+                "Você é um especialista sênior em visão computacional esportiva da IBOPE Repucom.\n"
+                "Analise cada imagem enviada na ordem (frame_slot 0, 1, 2, ...) e localize TODAS as aparições das seguintes marcas:\n"
+                + "\n".join(brand_desc_lines)
+                + "\n\n"
+                "Procure marcas em camisas, placas de LED de estádio, backdrops de entrevista, patrocínios de campo, banners/GC de TV e overlays.\n"
+                "REGRAS ESTRITAS:\n"
+                "1. Retorne APENAS JSON válido no formato:\n"
+                '{"detections": [{"frame_slot": 0, "brand": "NomeExatoDaLista", "box_2d": [ymin, xmin, ymax, xmax], "confidence": 92, "placement": "placa_estadio|camisa|backdrop|gc_tv|campo|outro"}]}\n'
+                "2. As coordenadas box_2d DEVEM estar normalizadas inteiras entre 0 e 1000 ([ymin, xmin, ymax, xmax]) ajustadas firmemente ao logotipo/marca.\n"
+                "3. Só inclua detecções reais com confiança >= "
+                + str(int(min_confidence))
+                + '. Se nenhuma marca da lista aparecer, retorne {"detections": []}.\n'
+                "4. Use exatamente o nome principal da marca conforme listado acima."
+            )
 
         contents: List[Any] = [prompt]
         frame_dims: List[Tuple[int, int]] = []
@@ -241,6 +267,7 @@ class GeminiBrandDetector:
                     continue
                 b_raw = str(det.get("brand", "")).strip()
                 brand_obj = brand_lookup.get(b_raw.lower()) or alias_lookup.get(b_raw.lower())
+                is_disc = False
                 if not brand_obj:
                     # Fallback por substring exata
                     for k, candidate in brand_lookup.items():
@@ -248,7 +275,15 @@ class GeminiBrandDetector:
                             brand_obj = candidate
                             break
                 if not brand_obj:
-                    continue
+                    if discover_all and len(b_raw) >= 2:
+                        is_disc = True
+                        brand_obj = {
+                            "id": discovered_brand_id(b_raw),
+                            "name": b_raw[:40],
+                            "color": discovered_brand_color(b_raw),
+                        }
+                    else:
+                        continue
 
                 conf = float(det.get("confidence", 0))
                 if conf <= 1.0:
@@ -276,9 +311,10 @@ class GeminiBrandDetector:
                         "color": brand_obj.get("color", "#06B6D4"),
                         "box": clamp_box((x1, y1, x2, y2), fw, fh),
                         "confidence": round(min(99.9, conf), 1),
-                        "method": "gemini_vision",
+                        "method": "gemini_discovery" if is_disc else "gemini_vision",
                         "placement": str(det.get("placement") or "esporte"),
-                        "matched_text": f"Gemini {model}",
+                        "matched_text": f"Gemini {model} (Descoberta)" if is_disc else f"Gemini {model}",
+                        "is_discovered": is_disc,
                     }
                 )
             except Exception:

@@ -85,7 +85,8 @@ class ScanEstimateRequest(BaseModel):
 class ScanStartRequest(BaseModel):
     video_path: str
     source_type: str = "local"
-    brand_ids: List[int]
+    brand_ids: List[int] = []
+    discover_all_brands: bool = False
     engine_mode: str = "local"
     sample_fps: Optional[float] = None
     min_confidence: Optional[float] = None
@@ -124,7 +125,8 @@ class QueueAddRequest(BaseModel):
 
 
 class QueueStartRequest(BaseModel):
-    brand_ids: List[int]
+    brand_ids: List[int] = []
+    discover_all_brands: bool = False
     engine_mode: str = "local"
     speed_profile: str = "balanced"
     auto_generate_templates: bool = True
@@ -670,9 +672,13 @@ def create_app(base_dir: Optional[Path] = None) -> FastAPI:
 
     @app.post("/api/scan/start")
     def scan_start(req: ScanStartRequest, sess: Dict[str, Any] = Depends(require_user)):
-        brands = ctx.db.get_brands_by_ids(req.brand_ids)
-        if not brands:
-            raise HTTPException(status_code=400, detail="Selecione pelo menos uma marca válida.")
+        if req.discover_all_brands:
+            # Usa todas as marcas ativas cadastradas como catálogo de referência + descobre marcas novas no vídeo
+            brands = [b for b in ctx.db.list_brands() if b.get("active", True)]
+        else:
+            brands = ctx.db.get_brands_by_ids(req.brand_ids)
+            if not brands:
+                raise HTTPException(status_code=400, detail="Selecione pelo menos uma marca válida (ou ative 'Localizar qualquer marca').")
         try:
             snap = ctx.engine.start_scan(
                 video_path=req.video_path,
@@ -686,6 +692,7 @@ def create_app(base_dir: Optional[Path] = None) -> FastAPI:
                 speed_profile=req.speed_profile,
                 start_sec=req.start_sec,
                 end_sec=req.end_sec,
+                discover_all_brands=req.discover_all_brands,
             )
             return {"ok": True, "scan": snap}
         except Exception as exc:
@@ -962,6 +969,7 @@ def create_app(base_dir: Optional[Path] = None) -> FastAPI:
                 auto_generate_templates=req.auto_generate_templates,
                 export_yolo=req.export_yolo,
                 user=sess["username"],
+                discover_all_brands=req.discover_all_brands,
             )
             return {"ok": True, "queue": q}
         except Exception as exc:

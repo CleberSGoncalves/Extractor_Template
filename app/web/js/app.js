@@ -8,6 +8,7 @@
     serverVerifiedPath: "",
     brands: [],
     selectedBrandIds: new Set(),
+    discoverAllBrands: false,
     loadedVideo: null, // {name, path, width, height, fps, duration_sec, ...}
     loadedSourceType: "local",
     selectedEngine: "local",
@@ -389,8 +390,31 @@
     $("fallback-video-file").addEventListener("change", uploadFallbackVideo);
     $("btn-load-server").addEventListener("click", () => openServerBrowser(""));
 
-    // Aba 1: Marcas multi-select
+    // Aba 1: Marcas multi-select + Modo "Localizar qualquer marca" + Seletor Escalável (Dual-List Drag & Drop)
+    $("chk-discover-all-brands").addEventListener("change", (e) => {
+      STATE.discoverAllBrands = !!e.target.checked;
+      renderProcessBrandPicker();
+    });
     $("process-brand-search").addEventListener("input", renderProcessBrandPicker);
+    $("process-brand-search").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const q = ($("process-brand-search").value || "").trim().toLowerCase();
+        if (!q) return;
+        const match = STATE.brands.find(
+          (b) =>
+            b.active &&
+            !STATE.selectedBrandIds.has(b.id) &&
+            (b.name.toLowerCase().includes(q) || (b.aliases || []).some((a) => a.toLowerCase().includes(q)))
+        );
+        if (match) {
+          STATE.selectedBrandIds.add(match.id);
+          $("process-brand-search").value = "";
+          renderProcessBrandPicker();
+        }
+      }
+    });
+    $("btn-open-brand-picker").addEventListener("click", openBrandPickerModal);
     $("btn-select-all-brands").addEventListener("click", () => {
       STATE.brands.filter((b) => b.active).forEach((b) => STATE.selectedBrandIds.add(b.id));
       renderProcessBrandPicker();
@@ -398,6 +422,66 @@
     $("btn-clear-brands").addEventListener("click", () => {
       STATE.selectedBrandIds.clear();
       renderProcessBrandPicker();
+    });
+
+    // Dropzone direto na bandeja de chips selecionados na tela principal
+    const chipsZone = $("selected-brands-chips");
+    chipsZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      chipsZone.classList.add("drag-over");
+    });
+    chipsZone.addEventListener("dragleave", () => chipsZone.classList.remove("drag-over"));
+    chipsZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      chipsZone.classList.remove("drag-over");
+      const bid = parseInt(e.dataTransfer.getData("text/plain") || "", 10);
+      if (!Number.isNaN(bid)) {
+        STATE.selectedBrandIds.add(bid);
+        renderProcessBrandPicker();
+      }
+    });
+
+    // Modal 8: Seletor Escalável Dual-List + Drag & Drop
+    $("bp-search-avail").addEventListener("input", renderBrandPickerModal);
+    $("bp-search-sel").addEventListener("input", renderBrandPickerModal);
+    $("bp-add-filtered").addEventListener("click", () => {
+      const q = ($("bp-search-avail").value || "").trim().toLowerCase();
+      STATE.brands
+        .filter(
+          (b) =>
+            b.active &&
+            !STATE.selectedBrandIds.has(b.id) &&
+            (!q || b.name.toLowerCase().includes(q) || (b.aliases || []).some((a) => a.toLowerCase().includes(q)))
+        )
+        .forEach((b) => STATE.selectedBrandIds.add(b.id));
+      renderBrandPickerModal();
+      renderProcessBrandPicker();
+    });
+    $("bp-clear-all").addEventListener("click", () => {
+      STATE.selectedBrandIds.clear();
+      renderBrandPickerModal();
+      renderProcessBrandPicker();
+    });
+    $("btn-bp-done").addEventListener("click", () => {
+      $("modal-brand-picker").classList.add("hidden");
+      renderProcessBrandPicker();
+    });
+    [$("bp-avail-list"), $("bp-sel-list")].forEach((zone) => {
+      zone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        zone.classList.add("drag-over");
+      });
+      zone.addEventListener("dragleave", () => zone.classList.remove("drag-over"));
+      zone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        zone.classList.remove("drag-over");
+        const bid = parseInt(e.dataTransfer.getData("text/plain") || "", 10);
+        if (Number.isNaN(bid)) return;
+        if (zone.dataset.dropzone === "sel") STATE.selectedBrandIds.add(bid);
+        else STATE.selectedBrandIds.delete(bid);
+        renderBrandPickerModal();
+        renderProcessBrandPicker();
+      });
     });
 
     // Aba 1: Motores
@@ -803,8 +887,8 @@
       toast("Carregue um vídeo antes de iniciar a varredura.", "warning");
       return;
     }
-    if (STATE.selectedBrandIds.size === 0) {
-      toast("Selecione pelo menos uma marca para localizar.", "warning");
+    if (!STATE.discoverAllBrands && STATE.selectedBrandIds.size === 0) {
+      toast("Selecione pelo menos uma marca ou ative '🌐 Qualquer marca'.", "warning");
       return;
     }
 
@@ -815,7 +899,7 @@
           method: "POST",
           json: {
             duration_sec: STATE.loadedVideo.duration_sec || 60,
-            brands_count: STATE.selectedBrandIds.size,
+            brands_count: STATE.discoverAllBrands ? Math.max(10, STATE.brands.length) : STATE.selectedBrandIds.size,
             engine_mode: STATE.selectedEngine,
           },
         });
@@ -868,7 +952,8 @@
         json: {
           video_path: STATE.loadedVideo.path,
           source_type: STATE.loadedSourceType,
-          brand_ids: Array.from(STATE.selectedBrandIds),
+          brand_ids: STATE.discoverAllBrands ? [] : Array.from(STATE.selectedBrandIds),
+          discover_all_brands: STATE.discoverAllBrands,
           engine_mode: engineMode,
           speed_profile: speedProfile,
           start_sec: startSec,
@@ -975,6 +1060,7 @@
         <div class="det-info">
           <div class="det-title-row">
             <span class="det-brand-badge" style="background:${esc(d.color)}">${esc(d.brand_name)}</span>
+            ${d.is_discovered ? '<span class="discovered-tag" title="Marca descoberta automaticamente no modo Qualquer marca">✨ Nova</span>' : ""}
             <span class="det-time">${esc(d.timestamp_formatted)}</span>
           </div>
           <div class="det-conf-bar">
@@ -1419,15 +1505,16 @@
   }
 
   async function startBatchQueue() {
-    if (STATE.selectedBrandIds.size === 0) {
-      toast("Selecione pelo menos uma marca na Tela Principal antes de iniciar a fila.", "warning");
+    if (!STATE.discoverAllBrands && STATE.selectedBrandIds.size === 0) {
+      toast("Selecione pelo menos uma marca na Tela Principal (ou ative '🌐 Qualquer marca') antes de iniciar a fila.", "warning");
       return;
     }
     try {
       const r = await api("/api/queue/start", {
         method: "POST",
         json: {
-          brand_ids: Array.from(STATE.selectedBrandIds),
+          brand_ids: STATE.discoverAllBrands ? [] : Array.from(STATE.selectedBrandIds),
+          discover_all_brands: STATE.discoverAllBrands,
           engine_mode: STATE.selectedEngine,
           speed_profile: $("scan-speed-profile").value || "balanced",
           auto_generate_templates: $("chk-queue-auto-tpl").checked,
@@ -1520,10 +1607,27 @@
     const q = ($("process-brand-search").value || "").trim().toLowerCase();
     const chipsWrap = $("selected-brands-chips");
     const availWrap = $("available-brands-pills");
+    const countBadge = $("selected-brands-count-badge");
+    const discoverBanner = $("discover-all-banner");
+    const manualWrap = $("manual-brand-picker-wrap");
+
+    if (STATE.discoverAllBrands) {
+      countBadge.textContent = "Todas (Auto)";
+      countBadge.classList.add("discover");
+      discoverBanner.classList.remove("hidden");
+      manualWrap.classList.add("hidden");
+      return;
+    }
+
+    discoverBanner.classList.add("hidden");
+    manualWrap.classList.remove("hidden");
+    countBadge.classList.remove("discover");
 
     const selected = STATE.brands.filter((b) => STATE.selectedBrandIds.has(b.id));
+    countBadge.textContent = String(selected.length);
+
     if (!selected.length) {
-      chipsWrap.innerHTML = '<span class="placeholder-txt">Selecione 1 ou mais marcas abaixo...</span>';
+      chipsWrap.innerHTML = '<span class="placeholder-txt">Selecione, digite ou arraste marcas abaixo...</span>';
     } else {
       chipsWrap.innerHTML = "";
       selected.forEach((b) => {
@@ -1539,17 +1643,31 @@
       });
     }
 
-    const activeBrands = STATE.brands.filter((b) => b.active && (!q || b.name.toLowerCase().includes(q)));
+    const activeBrands = STATE.brands.filter(
+      (b) =>
+        b.active &&
+        (!q || b.name.toLowerCase().includes(q) || (b.aliases || []).some((a) => a.toLowerCase().includes(q)))
+    );
     availWrap.innerHTML = "";
     if (!activeBrands.length) {
-      availWrap.innerHTML = '<span class="muted small">Cadastre marcas na aba "Cadastro de Marcas".</span>';
+      availWrap.innerHTML = q
+        ? '<span class="muted small">Nenhuma marca encontrada para esse filtro.</span>'
+        : '<span class="muted small">Cadastre marcas na aba "Marcas" ou ative "🌐 Qualquer marca".</span>';
       return;
     }
-    activeBrands.forEach((b) => {
+
+    const MAX_INLINE_PILLS = 12;
+    const shown = activeBrands.slice(0, MAX_INLINE_PILLS);
+    shown.forEach((b) => {
       const pill = document.createElement("button");
       pill.type = "button";
+      pill.draggable = true;
       pill.className = `brand-pick-pill ${STATE.selectedBrandIds.has(b.id) ? "selected" : ""}`;
       pill.innerHTML = `<span class="color-dot" style="background:${esc(b.color)}"></span>${esc(b.name)}`;
+      pill.title = "Clique para selecionar ou arraste para cima";
+      pill.addEventListener("dragstart", (e) => {
+        e.dataTransfer.setData("text/plain", String(b.id));
+      });
       pill.addEventListener("click", () => {
         if (STATE.selectedBrandIds.has(b.id)) STATE.selectedBrandIds.delete(b.id);
         else STATE.selectedBrandIds.add(b.id);
@@ -1557,6 +1675,91 @@
       });
       availWrap.appendChild(pill);
     });
+
+    if (activeBrands.length > MAX_INLINE_PILLS) {
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "brand-more-btn";
+      moreBtn.textContent = `+${activeBrands.length - MAX_INLINE_PILLS} marcas • Abrir Catálogo`;
+      moreBtn.addEventListener("click", openBrandPickerModal);
+      availWrap.appendChild(moreBtn);
+    }
+  }
+
+  function openBrandPickerModal() {
+    $("bp-search-avail").value = "";
+    $("bp-search-sel").value = "";
+    renderBrandPickerModal();
+    $("modal-brand-picker").classList.remove("hidden");
+    $("bp-search-avail").focus();
+  }
+
+  function renderBrandPickerModal() {
+    const qAvail = ($("bp-search-avail").value || "").trim().toLowerCase();
+    const qSel = ($("bp-search-sel").value || "").trim().toLowerCase();
+    const activeAll = STATE.brands.filter((b) => b.active);
+
+    const availList = activeAll.filter(
+      (b) =>
+        !STATE.selectedBrandIds.has(b.id) &&
+        (!qAvail || b.name.toLowerCase().includes(qAvail) || (b.aliases || []).some((a) => a.toLowerCase().includes(qAvail)))
+    );
+    const selList = activeAll.filter(
+      (b) =>
+        STATE.selectedBrandIds.has(b.id) &&
+        (!qSel || b.name.toLowerCase().includes(qSel) || (b.aliases || []).some((a) => a.toLowerCase().includes(qSel)))
+    );
+
+    $("bp-avail-count").textContent = String(availList.length);
+    $("bp-sel-count").textContent = String(STATE.selectedBrandIds.size);
+    $("bp-footer-summary").textContent = `${STATE.selectedBrandIds.size} marca(s) selecionada(s) de ${activeAll.length} ativa(s)`;
+
+    const renderDualList = (container, items, isSelectedCol) => {
+      container.innerHTML = "";
+      if (!items.length) {
+        container.innerHTML = `<div class="empty-list-msg">${
+          isSelectedCol
+            ? "Arraste marcas para cá ou clique à esquerda para selecionar."
+            : "Nenhuma marca disponível com esse filtro."
+        }</div>`;
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      items.forEach((b) => {
+        const el = document.createElement("div");
+        el.className = "dual-brand-item";
+        el.draggable = true;
+        el.dataset.brandId = String(b.id);
+        const aliasesTxt = (b.aliases || []).length ? b.aliases.slice(0, 3).join(", ") : "";
+        el.innerHTML = `
+          <div class="dual-brand-left">
+            <span class="dual-grip" title="Arraste para mover">⋮⋮</span>
+            <span class="color-dot" style="background:${esc(b.color)}"></span>
+            <div style="min-width:0;">
+              <div class="dual-brand-name">${esc(b.name)}</div>
+              ${aliasesTxt ? `<div class="dual-brand-aliases">${esc(aliasesTxt)}</div>` : ""}
+            </div>
+          </div>
+          <span class="dual-action-ico ${isSelectedCol ? "rm" : ""}">${isSelectedCol ? "✕" : "+ Adicionar"}</span>
+        `;
+        el.addEventListener("dragstart", (e) => {
+          el.classList.add("dragging");
+          e.dataTransfer.setData("text/plain", String(b.id));
+        });
+        el.addEventListener("dragend", () => el.classList.remove("dragging"));
+        el.addEventListener("click", () => {
+          if (isSelectedCol) STATE.selectedBrandIds.delete(b.id);
+          else STATE.selectedBrandIds.add(b.id);
+          renderBrandPickerModal();
+          renderProcessBrandPicker();
+        });
+        frag.appendChild(el);
+      });
+      container.appendChild(frag);
+    };
+
+    renderDualList($("bp-avail-list"), availList, false);
+    renderDualList($("bp-sel-list"), selList, true);
   }
 
   function renderBrandsTab() {
