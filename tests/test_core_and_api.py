@@ -488,12 +488,34 @@ def test_v110_pdf_report_batch_queue_and_dashboard_history(client):
     assert q["completed"] == 2, q
     assert all(it["detections_count"] >= 2 and it["templates_generated"] >= 2 for it in q["items"])
 
-    # 3) Valida Relatório Executivo PDF da última análise
+    # 3) Valida Relatório Executivo PDF (stream direto + salvamento local em relatorios/ + Salvar Como + segurança)
     pdf = tc.post("/api/scan/report-pdf", headers=headers)
     assert pdf.status_code == 200, pdf.text
     assert pdf.headers["content-type"].startswith("application/pdf")
     assert pdf.content.startswith(b"%PDF-")
     assert len(pdf.content) > 3000
+
+    saved_pdf = tc.post("/api/scan/report-pdf/save", headers=headers)
+    assert saved_pdf.status_code == 200, saved_pdf.text
+    sp = saved_pdf.json()
+    assert sp["ok"] is True and sp["kind"] == "pdf"
+    saved_path = Path(sp["file_path"])
+    assert saved_path.exists() and saved_path.suffix == ".pdf"
+    assert saved_path.read_bytes().startswith(b"%PDF-")
+    assert sp["detections_count"] >= 2
+
+    # Download via fallback endpoint e bloqueio de path traversal fora de relatorios/templates
+    dl = tc.get("/api/exports/download", headers=headers, params={"path": str(saved_path)})
+    assert dl.status_code == 200 and dl.content.startswith(b"%PDF-")
+    bad = tc.post("/api/exports/open-file", headers=headers, json={"file_path": r"C:\Windows\System32\notepad.exe"})
+    assert bad.status_code == 403
+
+    # Salvar Cópia com diálogo nativo simulado
+    copy_dest = tmp_path / "copia_usuario" / "meu_relatorio"
+    tc.app.state.ctx.native_save_file_picker = lambda default_name, ftypes: str(copy_dest)
+    sa = tc.post("/api/exports/save-as", headers=headers, json={"file_path": str(saved_path)})
+    assert sa.status_code == 200 and sa.json()["ok"] is True
+    assert Path(sa.json()["saved_path"]).read_bytes() == saved_path.read_bytes()
 
     # 4) Valida Dashboard Histórico & Gasto IA
     dash = tc.get("/api/dashboard/summary", headers=headers)

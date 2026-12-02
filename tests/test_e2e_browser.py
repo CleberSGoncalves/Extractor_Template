@@ -204,6 +204,21 @@ def run_e2e(screenshot_dir: Path | None = None) -> None:
                 page.screenshot(path=str(screenshot_dir / "04_frame_inspector.png"))
             page.click('#modal-frame-inspector .modal-close')
 
+            # Testa botão Relatório PDF -> deve salvar em disco e abrir Modal de Confirmação com caminho completo + ações
+            page.click("#btn-report-pdf")
+            page.wait_for_selector("#modal-export-ready:not(.hidden)", timeout=12000)
+            exp_path = page.input_value("#m-exp-path")
+            assert exp_path.lower().endswith(".pdf"), f"Caminho PDF inesperado no modal: {exp_path}"
+            assert Path(exp_path).exists(), f"Arquivo PDF não existe no disco: {exp_path}"
+            assert page.is_visible("#btn-m-exp-open")
+            assert page.is_visible("#btn-m-exp-reveal")
+            assert page.is_visible("#btn-m-exp-save-as")
+            assert page.is_visible("#btn-m-exp-copy")
+            if screenshot_dir:
+                page.screenshot(path=str(screenshot_dir / "03b_pdf_export_modal.png"))
+            page.click('#modal-export-ready .modal-close')
+            page.wait_for_selector("#modal-export-ready.hidden", state="attached", timeout=5000)
+
             # Testa abertura do modal Fila em Lote
             page.click("#btn-open-queue")
             page.wait_for_selector("#modal-batch-queue:not(.hidden)")

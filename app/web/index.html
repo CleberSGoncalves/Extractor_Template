@@ -56,7 +56,7 @@
       </form>
 
       <div class="login-footer">
-        <span id="login-version-label">v1.1.4</span>
+        <span id="login-version-label">v1.1.5</span>
         <span>•</span>
         <span id="login-hw-label">Processamento Local</span>
       </div>
@@ -110,7 +110,7 @@
 
       <div class="topbar-right">
         <button id="topbar-update-pill" class="update-pill" title="Versão instalada — Clique para verificar ou aplicar atualizações">
-          <span id="topbar-ver-text">v1.1.4</span>
+          <span id="topbar-ver-text">v1.1.5</span>
           <span id="topbar-upd-action">🔄</span>
         </button>
         <div id="topbar-hw-badge" class="hw-pill" title="Aceleração local desta estação">CPU</div>
@@ -693,7 +693,7 @@
                 </div>
               </div>
               <div id="updater-status-box" class="updater-box">
-                <div>Versão instalada: <strong id="upd-cur-ver">v1.1.4</strong></div>
+                <div>Versão instalada: <strong id="upd-cur-ver">v1.1.5</strong></div>
                 <div id="upd-msg" class="muted small">Clique em verificar para consultar o GitHub.</div>
                 <div id="upd-progress-wrap" class="progress-bar-track hidden" style="margin-top:6px;">
                   <div id="upd-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
@@ -1258,7 +1258,7 @@
         <div class="cost-hero" style="grid-template-columns: 1fr 1fr;">
           <div class="cost-card">
             <span>Versão Instalada</span>
-            <strong id="m-upd-cur">v1.1.4</strong>
+            <strong id="m-upd-cur">v1.1.5</strong>
           </div>
           <div class="cost-card accent">
             <span>Versão no GitHub</span>
@@ -1306,6 +1306,34 @@
       <div class="modal-footer">
         <button id="btn-queue-stop" class="btn btn-danger hidden">⏹ Parar Fila</button>
         <button id="btn-queue-start" class="btn btn-primary">▶ Iniciar Processamento da Fila</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 7: CONFIRMAÇÃO DE EXPORTAÇÃO (PDF / ZIP) ==================== -->
+  <div id="modal-export-ready" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-md" style="max-width: 640px;">
+      <div class="modal-header" style="gap: 14px;">
+        <div style="min-width: 0;">
+          <h3 id="m-exp-title">✅ Relatório PDF Salvo com Sucesso!</h3>
+          <p id="m-exp-sub" class="muted small" style="overflow-wrap: anywhere;"></p>
+        </div>
+        <button class="btn-icon modal-close" data-close="modal-export-ready">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="export-path-box">
+          <div class="export-path-label">📁 Arquivo salvo em:</div>
+          <div class="export-path-row">
+            <input id="m-exp-path" type="text" class="export-path-input" readonly />
+            <button id="btn-m-exp-copy" type="button" class="btn btn-secondary btn-sm" title="Copiar caminho completo">📋 Copiar</button>
+          </div>
+        </div>
+        <div id="m-exp-extra-info" class="inline-alert success hidden" style="margin-top:10px;"></div>
+      </div>
+      <div class="modal-footer export-modal-footer">
+        <button id="btn-m-exp-reveal" type="button" class="btn btn-secondary">📂 Mostrar na Pasta</button>
+        <button id="btn-m-exp-save-as" type="button" class="btn btn-secondary">💾 Salvar Cópia...</button>
+        <button id="btn-m-exp-open" type="button" class="btn btn-success">📄 Abrir PDF Agora</button>
       </div>
     </div>
   </div>

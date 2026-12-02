@@ -1,10 +1,10 @@
 {
   "app_name": "Extractor Template",
   "organization": "IBOPE Repucom",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "release_date": "2026-12-01",
   "repo": "CleberSGoncalves/Extractor_Template",
-  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.4/Extractor_Template.zip",
-  "sha256": "044a5ae5fc0e64305d5eb17fa368a1fd835b93f87737c7702b04e473bb76cca1",
-  "release_notes": "v1.1.4: Blindagem anti-colisao no motor de matching OCR local para impedir falsos positivos entre marcas de apostas ou segmentos com prefixo/sufixo generico compartilhado (ex: 1xBet/XBET nao e mais confundido com Betano, 7kBet nao colide com Superbet ou Betnacional), preservando 100% da deteccao das marcas reais."
+  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.5/Extractor_Template.zip",
+  "sha256": "8f7ba8c52e0fea481d3ce1d081732a62b411f0d357f347fd256f7e46b394721b",
+  "release_notes": "v1.1.5: Exportacao nativa de Relatorio PDF e Pacote ZIP com salvamento automatico na pasta local relatorios/ e modal de confirmacao exibindo o caminho exato salvo + botoes Abrir PDF Agora, Mostrar na Pasta (Explorer), Copiar Caminho e Salvar Copia em Outro Local."
 }

@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import uuid
@@ -129,6 +131,10 @@ class QueueStartRequest(BaseModel):
     export_yolo: bool = False
 
 
+class ExportFileActionRequest(BaseModel):
+    file_path: str
+
+
 class WebSocketHub:
     """Gerencia conexões WebSocket ativas e faz broadcast thread-safe a partir de workers."""
 
@@ -200,6 +206,7 @@ class AppContext:
         self.native_file_picker = None
         self.native_multi_file_picker = None
         self.native_folder_picker = None
+        self.native_save_file_picker = None
 
 
 def _extract_token(authorization: Optional[str], query_token: Optional[str]) -> str:
@@ -751,6 +758,24 @@ def create_app(base_dir: Optional[Path] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
 
     # --- Relatório Executivo PDF ---
+    def _sanitize_export_stem(raw: str, fallback: str = "relatorio") -> str:
+        clean = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip()).strip("._-")
+        return clean[:48] or fallback
+
+    def _resolve_allowed_export_file(raw_path: str) -> Path:
+        if not raw_path or not str(raw_path).strip():
+            raise HTTPException(status_code=400, detail="Caminho do arquivo não informado.")
+        target = Path(raw_path).resolve()
+        allowed_roots = [
+            ctx.config.get_reports_dir().resolve(),
+            ctx.config.get_templates_dir().resolve(),
+        ]
+        if not any(target == r or r in target.parents for r in allowed_roots):
+            raise HTTPException(status_code=403, detail="Acesso negado fora das pastas de relatórios/templates.")
+        if not target.exists() or not target.is_file():
+            raise HTTPException(status_code=404, detail="Arquivo exportado não encontrado no disco.")
+        return target
+
     @app.post("/api/scan/report-pdf")
     def scan_report_pdf(sess: Dict[str, Any] = Depends(require_user)):
         snap = ctx.engine.get_snapshot()
@@ -765,7 +790,7 @@ def create_app(base_dir: Optional[Path] = None) -> FastAPI:
                 progress=snap.get("progress") or {},
                 user=sess.get("full_name") or sess["username"],
             )
-            vid_stem = Path(snap.get("video_meta", {}).get("name", "relatorio")).stem[:40]
+            vid_stem = _sanitize_export_stem(Path(snap.get("video_meta", {}).get("name", "relatorio")).stem)
             ctx.logger.log(f"Relatório Executivo PDF gerado para '{vid_stem}'.", "SUCCESS", "REPORT", user=sess["username"])
             return Response(
                 content=pdf_bytes,
@@ -774,6 +799,102 @@ def create_app(base_dir: Optional[Path] = None) -> FastAPI:
             )
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Erro ao gerar relatório PDF: {exc}")
+
+    @app.post("/api/scan/report-pdf/save")
+    def scan_report_pdf_save(sess: Dict[str, Any] = Depends(require_user)):
+        """Gera e salva o Relatório Executivo PDF diretamente na pasta local 'relatorios/' e retorna o caminho completo."""
+        snap = ctx.engine.get_snapshot()
+        all_dets = ctx.engine.get_approved_detections(det_ids=[d["id"] for d in snap.get("detections") or []])
+        if not all_dets:
+            raise HTTPException(status_code=400, detail="Processe um vídeo com pelo menos 1 detecção antes de gerar o PDF.")
+        try:
+            pdf_bytes = build_executive_pdf(
+                video_meta=snap.get("video_meta") or {},
+                detections=all_dets,
+                engine_mode=snap.get("engine_mode") or "local",
+                progress=snap.get("progress") or {},
+                user=sess.get("full_name") or sess["username"],
+            )
+            vid_stem = _sanitize_export_stem(Path(snap.get("video_meta", {}).get("name", "relatorio")).stem)
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            reports_dir = ctx.config.get_reports_dir()
+            out_path = (reports_dir / f"Relatorio_Repucom_{vid_stem}_{stamp}.pdf").resolve()
+            out_path.write_bytes(pdf_bytes)
+            ctx.logger.log(
+                f"Relatório Executivo PDF salvo em '{out_path}' ({len(all_dets)} detecções, {round(len(pdf_bytes)/1024.0, 1)} KB).",
+                "SUCCESS",
+                "REPORT",
+                user=sess["username"],
+            )
+            return {
+                "ok": True,
+                "kind": "pdf",
+                "filename": out_path.name,
+                "file_path": str(out_path),
+                "folder_path": str(out_path.parent),
+                "size_bytes": len(pdf_bytes),
+                "size_kb": round(len(pdf_bytes) / 1024.0, 1),
+                "detections_count": len(all_dets),
+                "can_save_as": ctx.native_save_file_picker is not None,
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Erro ao gerar/salvar relatório PDF: {exc}")
+
+    @app.post("/api/exports/open-file")
+    def exports_open_file(req: ExportFileActionRequest, sess: Dict[str, Any] = Depends(require_user)):
+        target = _resolve_allowed_export_file(req.file_path)
+        try:
+            if os.name == "nt":
+                os.startfile(str(target))  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", str(target)])
+            return {"ok": True, "file_path": str(target)}
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Não foi possível abrir o arquivo: {exc}")
+
+    @app.post("/api/exports/reveal-folder")
+    def exports_reveal_folder(req: ExportFileActionRequest, sess: Dict[str, Any] = Depends(require_user)):
+        target = _resolve_allowed_export_file(req.file_path)
+        try:
+            if os.name == "nt":
+                subprocess.Popen(["explorer", "/select,", str(target)])
+            else:
+                subprocess.Popen(["xdg-open", str(target.parent)])
+            return {"ok": True, "folder_path": str(target.parent)}
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Não foi possível abrir a pasta: {exc}")
+
+    @app.post("/api/exports/save-as")
+    def exports_save_as(req: ExportFileActionRequest, sess: Dict[str, Any] = Depends(require_user)):
+        target = _resolve_allowed_export_file(req.file_path)
+        if ctx.native_save_file_picker is None:
+            return {"ok": False, "fallback_download": True, "filename": target.name}
+        ext = target.suffix.lower()
+        if ext == ".pdf":
+            ftypes = ("Relatório PDF (*.pdf)", "Todos os arquivos (*.*)")
+        elif ext == ".zip":
+            ftypes = ("Pacote ZIP (*.zip)", "Todos os arquivos (*.*)")
+        else:
+            ftypes = ("Todos os arquivos (*.*)",)
+        try:
+            chosen = ctx.native_save_file_picker(target.name, ftypes)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Erro ao abrir diálogo Salvar Como: {exc}")
+        if not chosen:
+            return {"ok": False, "cancelled": True}
+        dest = Path(str(chosen))
+        if ext and dest.suffix.lower() != ext:
+            dest = dest.with_suffix(ext)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(target, dest)
+        ctx.logger.log(f"Cópia de '{target.name}' salva em '{dest}'.", "SUCCESS", "REPORT", user=sess["username"])
+        return {"ok": True, "saved_path": str(dest.resolve()), "folder_path": str(dest.parent.resolve())}
+
+    @app.get("/api/exports/download")
+    def exports_download(path: str = Query(...), sess: Dict[str, Any] = Depends(require_user)):
+        target = _resolve_allowed_export_file(path)
+        media = "application/pdf" if target.suffix.lower() == ".pdf" else "application/zip"
+        return FileResponse(str(target), media_type=media, filename=target.name)
 
     # --- Dashboard Histórico & Custos Gemini ---
     @app.get("/api/dashboard/summary")
@@ -883,6 +1004,34 @@ def create_app(base_dir: Optional[Path] = None) -> FastAPI:
                 media_type="application/zip",
                 headers={"Content-Disposition": f'attachment; filename="{folder}.zip"'},
             )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/templates/batch/{folder}/save-zip")
+    def templates_batch_save_zip(folder: str, sess: Dict[str, Any] = Depends(require_user)):
+        """Salva o pacote ZIP do lote na pasta local 'relatorios/' e retorna o caminho completo."""
+        try:
+            data = ctx.exporter.build_batch_zip(folder)
+            safe_name = _sanitize_export_stem(folder, fallback="templates")
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            out_path = (ctx.config.get_reports_dir() / f"{safe_name}_{stamp}.zip").resolve()
+            out_path.write_bytes(data)
+            ctx.logger.log(
+                f"Pacote ZIP '{out_path.name}' salvo em '{out_path}' ({round(len(data)/1024.0, 1)} KB).",
+                "SUCCESS",
+                "TEMPLATES",
+                user=sess["username"],
+            )
+            return {
+                "ok": True,
+                "kind": "zip",
+                "filename": out_path.name,
+                "file_path": str(out_path),
+                "folder_path": str(out_path.parent),
+                "size_bytes": len(data),
+                "size_kb": round(len(data) / 1024.0, 1),
+                "can_save_as": ctx.native_save_file_picker is not None,
+            }
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 

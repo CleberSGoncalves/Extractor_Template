@@ -143,8 +143,19 @@ def run_desktop(headless: bool = False, port: int = 0) -> None:
         )
         return [str(p) for p in (result or [])]
 
+    def pick_save_file(default_name: str, file_types: tuple = ("Todos os arquivos (*.*)",)):
+        result = window.create_file_dialog(
+            webview.FileDialog.SAVE,
+            save_filename=default_name,
+            file_types=file_types,
+        )
+        if isinstance(result, (list, tuple)):
+            return str(result[0]) if result else None
+        return str(result) if result else None
+
     ctx.native_file_picker = pick_local_video
     ctx.native_multi_file_picker = pick_multi_local_videos
+    ctx.native_save_file_picker = pick_save_file
 
     try:
         webview.start(gui="edgechromium", debug=False)

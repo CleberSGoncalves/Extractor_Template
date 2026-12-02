@@ -25,6 +25,7 @@
     soundEnabled: localStorage.getItem("et_sound") !== "0",
     lastSoundAt: 0,
     queueSnapshot: { running: false, total: 0, items: [] },
+    lastExport: null,
   };
 
   // ==================== WEB AUDIO API (ALERTA SONORO SUTIL SEM ARQUIVOS EXTERNOS) ====================
@@ -366,8 +367,12 @@
       renderQueueState(r.queue);
     });
 
-    // Relatório PDF
+    // Relatório PDF & Modal de Exportação (PDF / ZIP)
     $("btn-report-pdf").addEventListener("click", downloadExecutivePdf);
+    $("btn-m-exp-copy").addEventListener("click", copyExportPath);
+    $("btn-m-exp-open").addEventListener("click", openLastExportFile);
+    $("btn-m-exp-reveal").addEventListener("click", revealLastExportFolder);
+    $("btn-m-exp-save-as").addEventListener("click", saveAsLastExportFile);
 
     // Sub-abas em Consulta de Templates (Galeria | Histórico & Gasto Gemini)
     $("subtab-tpl-gallery").addEventListener("click", () => switchTemplatesSubview("gallery"));
@@ -469,7 +474,7 @@
     $("btn-batch-explorer").addEventListener("click", () => openExplorerFolder(STATE.activeBatchFolder));
     $("btn-batch-zip").addEventListener("click", () => {
       if (STATE.activeBatchFolder) {
-        window.open(authUrl(`/api/templates/batch/${encodeURIComponent(STATE.activeBatchFolder)}/zip`), "_blank");
+        exportBatchZip(STATE.activeBatchFolder);
       }
     });
     $("btn-batch-delete").addEventListener("click", deleteActiveBatch);
@@ -1230,35 +1235,132 @@
     });
   }
 
-  // ==================== RELATÓRIO PDF, FILA EM LOTE & DASHBOARD HISTÓRICO ====================
+  // ==================== RELATÓRIO PDF, EXPORTAÇÃO NATIVA, FILA EM LOTE & DASHBOARD HISTÓRICO ====================
+  function showExportReadyModal(info) {
+    STATE.lastExport = info;
+    const isPdf = (info.kind || "pdf") === "pdf";
+    $("m-exp-title").textContent = isPdf
+      ? "✅ Relatório PDF Salvo com Sucesso!"
+      : "✅ Pacote ZIP Exportado com Sucesso!";
+    const sizeLabel = info.size_kb >= 1024
+      ? `${(info.size_kb / 1024).toFixed(2)} MB`
+      : `${info.size_kb} KB`;
+    const detsTxt = isPdf && info.detections_count
+      ? ` • ${info.detections_count} detecções incluídas`
+      : "";
+    $("m-exp-sub").textContent = `${info.filename} • ${sizeLabel}${detsTxt}`;
+    $("m-exp-path").value = info.file_path || "";
+    $("m-exp-path").title = info.file_path || "";
+    const extra = $("m-exp-extra-info");
+    extra.textContent = "";
+    extra.classList.add("hidden");
+    const openBtn = $("btn-m-exp-open");
+    openBtn.textContent = isPdf ? "📄 Abrir PDF Agora" : "📦 Abrir ZIP Agora";
+    $("modal-export-ready").classList.remove("hidden");
+  }
+
+  async function copyExportPath() {
+    const val = $("m-exp-path").value || "";
+    if (!val) return;
+    try {
+      await navigator.clipboard.writeText(val);
+      toast("Caminho copiado para a área de transferência!", "success");
+    } catch (_) {
+      const inp = $("m-exp-path");
+      inp.focus();
+      inp.select();
+      try { document.execCommand("copy"); } catch (__) {}
+      toast("Caminho selecionado/copiado!", "success");
+    }
+  }
+
+  async function openLastExportFile() {
+    if (!STATE.lastExport?.file_path) return;
+    try {
+      await api("/api/exports/open-file", {
+        method: "POST",
+        body: JSON.stringify({ file_path: STATE.lastExport.file_path }),
+      });
+      toast("Abrindo arquivo no visualizador padrão do Windows...", "info");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function revealLastExportFolder() {
+    if (!STATE.lastExport?.file_path) return;
+    try {
+      await api("/api/exports/reveal-folder", {
+        method: "POST",
+        body: JSON.stringify({ file_path: STATE.lastExport.file_path }),
+      });
+      toast("Pasta aberta no Windows Explorer!", "info");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function saveAsLastExportFile() {
+    if (!STATE.lastExport?.file_path) return;
+    const btn = $("btn-m-exp-save-as");
+    btn.disabled = true;
+    try {
+      const res = await api("/api/exports/save-as", {
+        method: "POST",
+        body: JSON.stringify({ file_path: STATE.lastExport.file_path }),
+      });
+      if (res.cancelled) return;
+      if (res.fallback_download) {
+        const dlUrl = authUrl(`/api/exports/download?path=${encodeURIComponent(STATE.lastExport.file_path)}`);
+        const a = document.createElement("a");
+        a.href = dlUrl;
+        a.download = STATE.lastExport.filename || "export";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        toast("Download iniciado pelo navegador.", "success");
+        return;
+      }
+      if (res.ok && res.saved_path) {
+        const extra = $("m-exp-extra-info");
+        extra.textContent = `💾 Cópia salva com sucesso em: ${res.saved_path}`;
+        extra.classList.remove("hidden");
+        toast(`Cópia salva em: ${res.saved_path}`, "success");
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   async function downloadExecutivePdf() {
     const btn = $("btn-report-pdf");
     btn.disabled = true;
     btn.textContent = "⏳ PDF...";
     try {
-      const resp = await fetch("/api/scan/report-pdf", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${STATE.token}` },
-      });
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({}));
-        throw new Error(err.detail || `Erro HTTP ${resp.status}`);
-      }
-      const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `Relatorio_Repucom_${(STATE.loadedVideo?.name || "analise").replace(/\.[^.]+$/, "")}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      toast("Relatório Executivo PDF baixado com sucesso!", "success");
+      const res = await api("/api/scan/report-pdf/save", { method: "POST" });
+      showExportReadyModal(res);
+      toast(`Relatório PDF salvo em relatorios\\${res.filename}`, "success");
     } catch (err) {
       toast(err.message, "error");
     } finally {
       btn.disabled = STATE.detections.length === 0;
       btn.textContent = "📄 PDF";
+    }
+  }
+
+  async function exportBatchZip(folderName) {
+    const btn = $("btn-batch-zip");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api(`/api/templates/batch/${encodeURIComponent(folderName)}/save-zip`, { method: "POST" });
+      showExportReadyModal(res);
+      toast(`ZIP salvo em: ${res.file_path}`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 

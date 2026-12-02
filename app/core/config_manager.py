@@ -262,6 +262,12 @@ class ConfigManager:
                 p = self.base_dir / p
             return p.resolve()
 
+    def get_reports_dir(self) -> Path:
+        with self._lock:
+            p = (self.base_dir / "relatorios").resolve()
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+
     # --- LDAP ---
     def get_ldap_config(self) -> Dict[str, Any]:
         with self._lock:

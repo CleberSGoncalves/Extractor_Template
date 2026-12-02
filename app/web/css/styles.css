@@ -631,7 +631,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
   background: var(--bg-elevated); border: 1px solid var(--border-strong);
   border-left: 4px solid var(--primary); color: var(--text-main);
   padding: 11px 15px; border-radius: 8px; box-shadow: var(--shadow);
-  font-size: 13px; max-width: 360px; animation: slideIn 0.2s ease;
+  font-size: 13px; max-width: 380px; animation: slideIn 0.2s ease;
+  overflow-wrap: anywhere; word-break: break-word;
 }
 .toast.success { border-left-color: var(--success); }
 .toast.error { border-left-color: var(--danger); }
@@ -1285,4 +1286,40 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
 @media (max-width: 1200px) {
   .kpi-row-5 { grid-template-columns: repeat(2, 1fr); }
   .history-grid { grid-template-columns: 1fr; }
+}
+
+/* Modal de Confirmação de Exportação (PDF / ZIP) */
+.export-path-box {
+  background: rgba(7, 11, 20, 0.75);
+  border: 1px solid rgba(6, 182, 212, 0.35);
+  border-radius: 10px;
+  padding: 12px;
+}
+.export-path-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+  margin-bottom: 6px;
+}
+.export-path-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.export-path-input {
+  flex: 1 1 0%;
+  min-width: 0;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 7px 10px;
+}
+.export-modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
