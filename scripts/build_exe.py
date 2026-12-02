@@ -74,23 +74,23 @@ def build() -> Path:
     if proc.returncode != 0 or not DIST_EXE.exists():
         raise SystemExit(f"[BUILD] Falha ao compilar Extractor_Template.exe (exit={proc.returncode})")
 
-    # Empacota em .zip para compatibilidade com firewalls/proxies corporativos (que bloqueiam download direto de .exe)
+    # Mantém também o pacote .zip como backup, mas o auto-update baixa .exe direto (padrão comprovado do Monitor_Esportes)
     with zipfile.ZipFile(DIST_ZIP, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         zf.write(DIST_EXE, arcname="Extractor_Template.exe")
 
-    digest_zip = sha256_file(DIST_ZIP)
+    digest_exe = sha256_file(DIST_EXE)
     size_mb = round(DIST_EXE.stat().st_size / (1024 * 1024), 2)
     zip_mb = round(DIST_ZIP.stat().st_size / (1024 * 1024), 2)
-    print(f"[BUILD] Sucesso! {DIST_EXE} ({size_mb} MB) | ZIP: {DIST_ZIP} ({zip_mb} MB) | SHA-256(zip): {digest_zip}")
+    print(f"[BUILD] Sucesso! {DIST_EXE} ({size_mb} MB) | ZIP: {DIST_ZIP} ({zip_mb} MB) | SHA-256(exe): {digest_exe}")
 
-    # Atualiza sha256 e download_url (.zip) no version.json local para consistência com Auto-Updater
+    # Atualiza sha256 e download_url (.exe direto, igual ao Monitor_Esportes) no version.json
     ver_file = ROOT / "version.json"
     if ver_file.exists():
         data = json.loads(ver_file.read_text(encoding="utf-8"))
         repo = data.get("repo", "CleberSGoncalves/Extractor_Template")
         tag = f"v{str(data.get('version', '1.0.0')).lstrip('vV')}"
-        data["download_url"] = f"https://github.com/{repo}/releases/download/{tag}/Extractor_Template.zip"
-        data["sha256"] = digest_zip
+        data["download_url"] = f"https://github.com/{repo}/releases/download/{tag}/Extractor_Template.exe"
+        data["sha256"] = digest_exe
         ver_file.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         shutil.copy2(str(ver_file), str(DIST_EXE.parent / "version.json"))
 

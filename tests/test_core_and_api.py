@@ -396,16 +396,28 @@ def test_auto_updater_version_check_and_sha256_integrity(tmp_path: Path, monkeyp
     from app.core.config_manager import ConfigManager
     from app.core.log_manager import LogManager
 
-    fake_exe = b"MZ_FAKE_EXTRACTOR_V1_0_4_BINARY" * 1024
+    fake_exe = b"MZ_FAKE_EXTRACTOR_V1_1_7_BINARY" * 1024
+    valid_exe_sha = hashlib.sha256(fake_exe).hexdigest()
+    fake_html = b"<html><body>Proxy Blocked</body></html>"
     zip_buf = io.BytesIO()
     with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("Extractor_Template.exe", fake_exe)
     fake_zip = zip_buf.getvalue()
-    valid_sha = hashlib.sha256(fake_zip).hexdigest()
+    valid_zip_sha = hashlib.sha256(fake_zip).hexdigest()
 
     class _Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path.startswith("/pkg.zip"):
+            if self.path.startswith("/Extractor_Template.exe"):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(fake_exe)))
+                self.end_headers()
+                self.wfile.write(fake_exe)
+            elif self.path.startswith("/blocked.exe"):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(fake_html)))
+                self.end_headers()
+                self.wfile.write(fake_html)
+            elif self.path.startswith("/pkg.zip"):
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(fake_zip)))
                 self.end_headers()
@@ -427,16 +439,16 @@ def test_auto_updater_version_check_and_sha256_integrity(tmp_path: Path, monkeyp
         logger = LogManager(tmp_path / "logs")
         upd = AutoUpdater(cfg, logger)
 
-        # 1) Simula resposta version.json com versão mais nova (v9.9.9) apontando para .zip
+        # 1) Simula resposta version.json com versão mais nova (v9.9.9) apontando para .exe direto (padrão Monitor_Esportes)
         class _MockResp:
             status_code = 200
 
             def json(self):
                 return {
                     "version": "9.9.9",
-                    "release_notes": "Teste automatizado zip",
-                    "download_url": f"http://127.0.0.1:{port}/pkg.zip",
-                    "sha256": valid_sha,
+                    "release_notes": "Teste automatizado exe direto",
+                    "download_url": f"http://127.0.0.1:{port}/Extractor_Template.exe",
+                    "sha256": valid_exe_sha,
                 }
 
         monkeypatch.setattr(upd, "_http_get", lambda url, stream=False, timeout=15: _MockResp())
@@ -445,21 +457,36 @@ def test_auto_updater_version_check_and_sha256_integrity(tmp_path: Path, monkeyp
         assert st["remote_version"] == "9.9.9"
         assert st["state"] == "available"
 
-        # 2) Valida download .zip real + rejeição SHA-256 inválido + extração do .exe com SHA-256 válido
+        # 2) Valida transição síncrona anti-race-condition em start_download_and_apply()
         monkeypatch.undo()
         monkeypatch.setattr("app.core.auto_updater.get_app_dir", lambda: tmp_path)
+        monkeypatch.setattr("app.core.auto_updater.is_frozen", lambda: True)
         swapped = []
         monkeypatch.setattr(upd, "_launch_swap_script", lambda cur, staged: swapped.append(staged))
+        res_start = upd.start_download_and_apply(user="tester")
+        assert res_start["ok"] is True
+        assert res_start["status"]["state"] == "downloading"
+        for _ in range(100):
+            if len(swapped) >= 1 or upd.get_status()["state"] == "error":
+                break
+            time.sleep(0.05)
+        assert upd.get_status()["state"] == "ready", upd.get_status()
+        assert upd.get_status()["progress_pct"] == 100
+        assert len(swapped) == 1 and swapped[0].read_bytes() == fake_exe
+
+        # 3) Valida rejeição de página HTML (sem cabeçalho PE 'MZ') e rejeição de SHA-256 inválido
+        upd._download_and_swap_worker(f"http://127.0.0.1:{port}/blocked.exe", "", "tester")
+        assert upd.get_status()["state"] == "error"
+        assert len(swapped) == 1
 
         upd._download_and_swap_worker(f"http://127.0.0.1:{port}/pkg.zip", "0" * 64, "tester")
         assert upd.get_status()["state"] == "error"
-        assert len(swapped) == 0
+        assert len(swapped) == 1
 
-        upd._download_and_swap_worker(f"http://127.0.0.1:{port}/pkg.zip", valid_sha, "tester")
+        # 4) Valida compatibilidade retroativa com .zip
+        upd._download_and_swap_worker(f"http://127.0.0.1:{port}/pkg.zip", valid_zip_sha, "tester")
         assert upd.get_status()["state"] == "ready"
-        assert upd.get_status()["progress_pct"] == 100
-        assert len(swapped) == 1 and swapped[0].exists()
-        assert swapped[0].read_bytes() == fake_exe
+        assert len(swapped) == 2 and swapped[1].read_bytes() == fake_exe
     finally:
         srv.shutdown()
 

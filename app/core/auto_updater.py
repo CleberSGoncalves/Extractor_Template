@@ -20,7 +20,7 @@ from app.version import APP_VERSION, get_app_dir, is_frozen
 
 CHROME_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 )
 
 
@@ -46,6 +46,8 @@ class AutoUpdater:
             "remote_version": APP_VERSION,
             "update_available": False,
             "progress_pct": 0,
+            "downloaded_mb": 0.0,
+            "total_mb": 0.0,
             "release_notes": "",
             "download_url": "",
             "expected_sha256": "",
@@ -114,12 +116,12 @@ class AutoUpdater:
                 dl_url = ""
                 for asset in rel_data.get("assets") or []:
                     aname = str(asset.get("name", "")).lower()
-                    if aname.endswith(".zip"):
+                    if aname.endswith(".exe"):
                         dl_url = asset.get("browser_download_url", "")
                         break
                 if not dl_url:
                     for asset in rel_data.get("assets") or []:
-                        if str(asset.get("name", "")).lower().endswith(".exe"):
+                        if str(asset.get("name", "")).lower().endswith(".zip"):
                             dl_url = asset.get("browser_download_url", "")
                             break
                 payload = {
@@ -162,37 +164,59 @@ class AutoUpdater:
             return self.get_status()
 
     def start_download_and_apply(self, user: str = "sistema") -> Dict[str, Any]:
-        status = self.get_status()
-        if not status.get("update_available") or not status.get("download_url"):
-            return {"ok": False, "message": "Nenhuma atualização disponível para download."}
-        if not is_frozen():
-            return {
-                "ok": False,
-                "message": "Modo desenvolvimento detectado (Python fonte). Use git pull ou execute a partir do Extractor_Template.exe.",
-            }
+        with self._lock:
+            if self._status.get("state") == "downloading":
+                return {
+                    "ok": True,
+                    "already_running": True,
+                    "message": self._status.get("message") or "Download já está em andamento...",
+                    "status": dict(self._status),
+                }
+            if not self._status.get("update_available") or not self._status.get("download_url"):
+                return {"ok": False, "message": "Nenhuma atualização disponível para download.", "status": dict(self._status)}
+            if not is_frozen():
+                return {
+                    "ok": False,
+                    "message": "Modo desenvolvimento detectado (Python fonte). Use git pull ou execute a partir do Extractor_Template.exe.",
+                    "status": dict(self._status),
+                }
+
+            dl_url = self._status["download_url"]
+            expected_sha = self._status.get("expected_sha256", "")
+            # Marca state='downloading' SINCRONAMENTE antes de responder (elimina race condition do polling na UI!)
+            self._status.update(
+                {
+                    "state": "downloading",
+                    "progress_pct": 1,
+                    "downloaded_mb": 0.0,
+                    "total_mb": 0.0,
+                    "message": "Conectando ao GitHub Releases para baixar a atualização...",
+                }
+            )
+            snap = dict(self._status)
 
         t = threading.Thread(
             target=self._download_and_swap_worker,
-            args=(status["download_url"], status.get("expected_sha256", ""), user),
+            args=(dl_url, expected_sha, user),
             daemon=True,
         )
         t.start()
-        return {"ok": True, "message": "Download da atualização iniciado em segundo plano."}
+        return {"ok": True, "message": "Download da atualização iniciado!", "status": snap}
 
     def _download_headers(self) -> Dict[str, str]:
-        # Exatamente o padrão comprovado na rede corporativa Grupo IBOPE (Monitor_Esportes)
+        # Exatamente o padrão comprovado na rede corporativa Grupo IBOPE (Monitor_Esportes/modules/auto_updater.py)
         return {
             "User-Agent": CHROME_UA,
-            "Accept": "application/octet-stream,application/zip,application/vnd.github.v3+json,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept": "application/octet-stream,application/vnd.github.v3+json,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
         }
 
     def _download_file_resilient(self, url: str, dest: Path) -> str:
         """
-        Baixa arquivo usando:
-        1) requests com User-Agent Chrome (padrão comprovado do Monitor_Esportes na rede IBOPE) + retry/Range;
-        2) Fallback PowerShell/.NET WebClient (herda proxy corporativo PAC/NTLM do Windows automaticamente);
-        3) Fallback curl.exe -sS com User-Agent Chrome.
+        Baixa atualização seguindo exatamente o padrão comprovado do Monitor_Esportes:
+        1) requests.get(..., stream=True, verify=False, timeout=600, allow_redirects=True) com headers Chrome limpos;
+        2) Fallback PowerShell/.NET WebClient (herda proxy corporativo PAC/NTLM do Windows);
+        3) Fallback curl.exe -sS -L -k --fail com User-Agent Chrome.
         Retorna o SHA-256 hexadecimal do arquivo baixado.
         """
         import urllib3
@@ -201,49 +225,57 @@ class AutoUpdater:
         dest.unlink(missing_ok=True)
         last_exc: Optional[Exception] = None
 
-        # 1) Tentativas via requests (padrão Monitor_Esportes com User-Agent Chrome + Range resume)
-        for attempt in range(1, 4):
+        # 1) Método principal idêntico ao Monitor_Esportes (stream 1 MB, verify=False, timeout=600)
+        for attempt in range(1, 3):
             try:
-                existing = dest.stat().st_size if dest.exists() else 0
-                hdrs = self._download_headers()
-                if existing > 0:
-                    hdrs["Range"] = f"bytes={existing}-"
+                dest.unlink(missing_ok=True)
+                with self._lock:
+                    self._status["message"] = (
+                        "Baixando nova versão do GitHub..."
+                        if attempt == 1
+                        else f"Reconectando download (tentativa {attempt}/2)..."
+                    )
 
                 with requests.get(
-                    url, headers=hdrs, stream=True, timeout=(20, 120), verify=False, allow_redirects=True
+                    url,
+                    headers=self._download_headers(),
+                    stream=True,
+                    verify=False,
+                    timeout=600,
+                    allow_redirects=True,
                 ) as resp:
-                    if resp.status_code == 416:
-                        break
                     resp.raise_for_status()
-                    is_partial = resp.status_code == 206
-                    if existing > 0 and not is_partial:
-                        existing = 0
-                        dest.unlink(missing_ok=True)
-
-                    cl = int(resp.headers.get("content-length", 0))
-                    total = (existing + cl) if is_partial and cl > 0 else cl
-                    downloaded = existing
-
-                    mode = "ab" if is_partial else "wb"
-                    with dest.open(mode) as fh:
+                    total = int(resp.headers.get("content-length", 0) or 0)
+                    total_mb = round(total / (1024 * 1024), 1) if total > 0 else 0.0
+                    downloaded = 0
+                    with dest.open("wb") as fh:
                         for chunk in resp.iter_content(chunk_size=1024 * 1024):
                             if not chunk:
                                 continue
                             fh.write(chunk)
                             downloaded += len(chunk)
+                            dl_mb = round(downloaded / (1024 * 1024), 1)
                             if total > 0:
-                                pct = min(98, int(downloaded * 100 / total))
-                                with self._lock:
-                                    self._status["progress_pct"] = pct
+                                pct = min(98, max(1, int(downloaded * 100 / total)))
+                                msg = f"Baixando atualização... {pct}% ({dl_mb:.1f} / {total_mb:.1f} MB)"
+                            else:
+                                pct = min(95, max(5, int(dl_mb)))
+                                msg = f"Baixando atualização... {dl_mb:.1f} MB"
+                            with self._lock:
+                                self._status["progress_pct"] = pct
+                                self._status["downloaded_mb"] = dl_mb
+                                self._status["total_mb"] = total_mb
+                                self._status["message"] = msg
 
                 if dest.exists() and dest.stat().st_size > 0:
                     if total == 0 or dest.stat().st_size >= total:
                         last_exc = None
                         break
                     raise RuntimeError(f"Download incompleto ({dest.stat().st_size}/{total} bytes).")
+                raise RuntimeError("Arquivo baixado vazio (0 bytes).")
             except Exception as exc:
                 last_exc = exc
-                time.sleep(1.2 * attempt)
+                time.sleep(1.5 * attempt)
 
         # 2) Fallback via .NET WebClient (herda proxy corporativo PAC/NTLM e credenciais Windows do usuário)
         if last_exc is not None:
@@ -263,7 +295,7 @@ class AutoUpdater:
                 ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
                 capture_output=True,
                 text=True,
-                timeout=300,
+                timeout=360,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if proc_ps.returncode == 0 and dest.exists() and dest.stat().st_size > 0:
@@ -293,7 +325,7 @@ class AutoUpdater:
                 ],
                 capture_output=True,
                 text=True,
-                timeout=300,
+                timeout=360,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if proc.returncode != 0 or not dest.exists() or dest.stat().st_size == 0:
@@ -317,7 +349,11 @@ class AutoUpdater:
         try:
             with self._lock:
                 self._status.update(
-                    {"state": "downloading", "progress_pct": 0, "message": "Baixando nova versão..."}
+                    {
+                        "state": "downloading",
+                        "progress_pct": max(1, int(self._status.get("progress_pct", 1))),
+                        "message": "Baixando nova versão...",
+                    }
                 )
 
             actual_sha = self._download_file_resilient(url, downloaded_path)
@@ -342,85 +378,146 @@ class AutoUpdater:
                             dst.write(buf)
                 downloaded_path.unlink(missing_ok=True)
 
+            # Garante que o arquivo baixado é realmente um executável Windows válido (cabeçalho PE 'MZ')
+            with staged_exe.open("rb") as fh:
+                magic = fh.read(2)
+            if magic != b"MZ":
+                staged_exe.unlink(missing_ok=True)
+                raise RuntimeError("Arquivo baixado não é um executável Windows válido (possível bloqueio/página HTML do proxy).")
+
             with self._lock:
                 self._status.update(
                     {
                         "state": "ready",
                         "progress_pct": 100,
-                        "message": "Download validado (SHA-256 OK). Aplicando atualização e reiniciando...",
+                        "message": "Download concluído e validado! Substituindo executável e reiniciando...",
                     }
                 )
             self.logger.log("Atualização validada. Iniciando substituição segura do executável.", "UPDATE", "UPDATER", user=user)
+            # Dá tempo para o polling da UI exibir 100% antes de encerrar
+            time.sleep(0.8)
             self._launch_swap_script(current_exe, staged_exe)
         except Exception as exc:
             downloaded_path.unlink(missing_ok=True)
+            if staged_exe != downloaded_path:
+                staged_exe.unlink(missing_ok=True)
             msg = f"Falha ao baixar/aplicar atualização: {exc}"
             with self._lock:
                 self._status.update({"state": "error", "message": msg})
             self.logger.log(msg, "ERROR", "UPDATER", user=user)
 
     def _launch_swap_script(self, current_exe: Path, staged_exe: Path) -> None:
-        """Swap atômico no padrão comprovado do Monitor_Esportes (limpa _MEI do PATH e relança via explorer.exe)."""
-        backup_exe = current_exe.with_suffix(".exe.bak")
+        """Swap atômico idêntico ao padrão comprovado do Monitor_Esportes (chcp 65001, tasklist, 30 retries, explorer.exe)."""
+        old_exe = current_exe.with_name(f"{current_exe.stem}_old.exe")
+        old_exe_name = old_exe.name
         bat_path = current_exe.parent / "update_launcher.bat"
+        swap_log = self.config.logs_dir / "update_swap.log"
         exe_name = current_exe.name
         pid = os.getpid()
 
         script = f"""@echo off
 setlocal enabledelayedexpansion
+chcp 65001 > NUL
+
 set "_MEIPASS="
 set "_MEIPASS2="
 set "PYTHONHOME="
 set "PYTHONPATH="
 
-timeout /t 2 /nobreak >nul
-taskkill /F /PID {pid} >nul 2>&1
-taskkill /F /T /IM "{exe_name}" >nul 2>&1
-timeout /t 2 /nobreak >nul
+echo [AUTO-UPDATE] %DATE% %TIME% - Encerrando PID {pid} ({exe_name})... > "{swap_log}"
+timeout /t 3 /nobreak > NUL
 
-if exist "{backup_exe}" del /F /Q "{backup_exe}" >nul 2>&1
+if not "{pid}"=="" taskkill /F /PID {pid} > NUL 2>&1
+taskkill /F /T /IM "{exe_name}" > NUL 2>&1
+timeout /t 2 /nobreak > NUL
 
-set /a RETRIES=0
-:waitloop
-if exist "{current_exe}" (
-    move /Y "{current_exe}" "{backup_exe}" >nul 2>&1
-    if exist "{current_exe}" (
-        set /a RETRIES+=1
-        if !RETRIES! LSS 25 (
-            timeout /t 1 /nobreak >nul
-            goto waitloop
-        )
+set /a pcount=0
+:CHECK_PROCESS
+tasklist /FI "IMAGENAME eq {exe_name}" 2>NUL | find /I "{exe_name}" > NUL
+if "%ERRORLEVEL%"=="0" (
+    set /a pcount+=1
+    if !pcount! LSS 10 (
+        taskkill /F /T /IM "{exe_name}" > NUL 2>&1
+        timeout /t 1 /nobreak > NUL
+        goto CHECK_PROCESS
     )
 )
 
-move /Y "{staged_exe}" "{current_exe}" >nul 2>&1
-if not exist "{current_exe}" (
-    copy /Y "{staged_exe}" "{current_exe}" >nul 2>&1
-    del /F /Q "{staged_exe}" >nul 2>&1
+if exist "{old_exe}" del /f /q /a "{old_exe}" > NUL 2>&1
+
+set /a count=0
+:RETRY_SWAP
+set /a count+=1
+
+move /y "{current_exe}" "{old_exe}" > NUL 2>&1
+if not exist "{current_exe}" goto DO_REPLACE
+
+ren "{current_exe}" "{old_exe_name}" > NUL 2>&1
+if not exist "{current_exe}" goto DO_REPLACE
+
+del /f /q /a "{current_exe}" > NUL 2>&1
+if not exist "{current_exe}" goto DO_REPLACE
+
+if !count! LSS 30 (
+    timeout /t 1 /nobreak > NUL
+    goto RETRY_SWAP
+)
+
+:DO_REPLACE
+echo [AUTO-UPDATE] Substituindo executavel (tentativas=!count!)... >> "{swap_log}"
+if exist "{staged_exe}" (
+    move /y "{staged_exe}" "{current_exe}" > NUL 2>&1
+    if not exist "{current_exe}" (
+        copy /y "{staged_exe}" "{current_exe}" > NUL 2>&1
+        del /f /q /a "{staged_exe}" > NUL 2>&1
+    )
 )
 
 if exist "{current_exe}" (
-    del /F /Q "{backup_exe}" >nul 2>&1
-    timeout /t 2 /nobreak >nul
+    echo [AUTO-UPDATE] Atualizacao concluida com sucesso! Relancando {exe_name}... >> "{swap_log}"
+    if exist "{staged_exe}" del /f /q /a "{staged_exe}" > NUL 2>&1
+    if exist "{old_exe}" del /f /q /a "{old_exe}" > NUL 2>&1
+    timeout /t 3 /nobreak > NUL
+    set "_MEIPASS="
+    set "_MEIPASS2="
+    set "PYTHONHOME="
+    set "PYTHONPATH="
     explorer.exe "{current_exe}"
 ) else (
-    if exist "{backup_exe}" (
-        move /Y "{backup_exe}" "{current_exe}" >nul 2>&1
+    echo [AUTO-UPDATE] ERRO: Falha ao substituir executavel. Restaurando backup... >> "{swap_log}"
+    timeout /t 2 /nobreak > NUL
+    set "_MEIPASS="
+    set "_MEIPASS2="
+    set "PYTHONHOME="
+    set "PYTHONPATH="
+    if exist "{old_exe}" (
+        copy /y "{old_exe}" "{current_exe}" > NUL 2>&1
+        explorer.exe "{current_exe}"
+    ) else if exist "{staged_exe}" (
+        copy /y "{staged_exe}" "{current_exe}" > NUL 2>&1
         explorer.exe "{current_exe}"
     )
 )
-timeout /t 2 /nobreak >nul
-(goto) 2>nul & del /F /Q "%~f0" >nul 2>&1
+
+timeout /t 2 /nobreak > NUL
+(goto) 2>nul & del /F /Q "%~f0" > NUL 2>&1
 """
         bat_path.write_text(script, encoding="utf-8")
 
-        env = os.environ.copy()
+        DETACHED_PROCESS = 0x00000008
+        CREATE_NO_WINDOW = 0x08000000
+        clean_env = os.environ.copy()
         for var in ("_MEIPASS", "_MEIPASS2", "PYTHONHOME", "PYTHONPATH"):
-            env.pop(var, None)
-        if "PATH" in env:
-            env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if "_MEI" not in p)
+            clean_env.pop(var, None)
+        if "PATH" in clean_env:
+            clean_env["PATH"] = os.pathsep.join(p for p in clean_env["PATH"].split(os.pathsep) if "_MEI" not in p)
 
-        creation_flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        subprocess.Popen(["cmd.exe", "/c", str(bat_path)], env=env, creationflags=creation_flags, close_fds=True)
+        subprocess.Popen(
+            f'cmd.exe /c "{bat_path}"',
+            creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS,
+            close_fds=True,
+            env=clean_env,
+            shell=True,
+        )
         time.sleep(0.5)
         os._exit(0)

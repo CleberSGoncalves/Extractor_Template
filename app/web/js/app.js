@@ -2259,10 +2259,43 @@
     }
   }
 
+  let _updaterPollTimer = null;
+
+  function startUpdaterPolling() {
+    if (_updaterPollTimer) return;
+    _updaterPollTimer = setInterval(async () => {
+      try {
+        const st = await api("/api/updater/status");
+        renderUpdaterStatus(st);
+        if (st.state === "error") {
+          clearInterval(_updaterPollTimer);
+          _updaterPollTimer = null;
+          toast(st.message || "Erro ao baixar atualização.", "error");
+        } else if (st.state === "ready") {
+          clearInterval(_updaterPollTimer);
+          _updaterPollTimer = null;
+          toast("Atualização validada! Reiniciando aplicativo...", "success");
+        } else if (st.state !== "downloading" && st.state !== "checking") {
+          clearInterval(_updaterPollTimer);
+          _updaterPollTimer = null;
+        }
+      } catch (_) {
+        // Quando o .exe antigo fecha para aplicar o update_launcher.bat, a conexão local cai — estado esperado!
+        clearInterval(_updaterPollTimer);
+        _updaterPollTimer = null;
+        if ($("m-upd-status")) {
+          $("m-upd-status").textContent = "🔄 Reiniciando Extractor Template na nova versão...";
+          $("m-upd-status").className = "inline-alert success";
+        }
+      }
+    }, 500);
+  }
+
   async function checkUpdaterStatus() {
     try {
       const st = await api("/api/updater/status");
       renderUpdaterStatus(st);
+      if (st.state === "downloading") startUpdaterPolling();
     } catch (_) {}
   }
 
@@ -2278,30 +2311,32 @@
   }
 
   async function applyUpdateNow() {
+    const btnM = $("btn-m-upd-apply");
+    const btnC = $("btn-apply-update");
+    if (btnM) btnM.disabled = true;
+    if (btnC) btnC.disabled = true;
     try {
       const res = await api("/api/updater/apply", { method: "POST" });
-      toast(res.message, res.ok ? "success" : "warning");
+      if (res.status) {
+        renderUpdaterStatus(res.status);
+      }
+      toast(res.message, res.ok ? "info" : "warning");
       if (res.ok) {
-        const poll = setInterval(async () => {
-          try {
-            const st = await api("/api/updater/status");
-            renderUpdaterStatus(st);
-            if (st.state !== "downloading") clearInterval(poll);
-          } catch (_) {
-            clearInterval(poll);
-          }
-        }, 700);
+        startUpdaterPolling();
       }
     } catch (err) {
       toast(err.message, "error");
+    } finally {
+      if (btnM) btnM.disabled = false;
+      if (btnC) btnC.disabled = false;
     }
   }
 
   function renderUpdaterStatus(st) {
-    const curVer = `v${st.current_version || "1.0.1"}`;
+    const curVer = `v${st.current_version || "1.1.7"}`;
     const remVer = st.remote_version ? `v${st.remote_version}` : curVer;
     const pct = st.progress_pct || 0;
-    const statusText = st.state === "downloading" ? `Baixando atualização... ${pct}%` : (st.message || "");
+    const statusText = st.message || (st.state === "downloading" ? `Baixando atualização... ${pct}%` : "");
 
     // Aba Configurações
     $("upd-cur-ver").textContent = curVer;
@@ -2311,7 +2346,7 @@
       pWrap.classList.toggle("hidden", st.state !== "downloading" && st.state !== "ready");
       $("upd-progress-fill").style.width = `${pct}%`;
     }
-    $("btn-apply-update").classList.toggle("hidden", !st.update_available || st.state === "downloading");
+    $("btn-apply-update").classList.toggle("hidden", !st.update_available || st.state === "downloading" || st.state === "ready");
 
     // Modal Rápido de Atualização
     if ($("m-upd-cur")) {
@@ -2319,11 +2354,19 @@
       $("m-upd-remote").textContent = (st.state === "error" && !st.update_available) ? "Indisponível" : remVer;
       const mStatus = $("m-upd-status");
       mStatus.textContent = statusText || "Pronto para verificar.";
-      mStatus.className = `inline-alert ${st.state === "error" ? "error" : (st.update_available || st.state === "up_to_date" || st.state === "ready" ? "success" : "info")}`;
+      const alertCls =
+        st.state === "error"
+          ? "error"
+          : st.state === "downloading" || st.state === "checking"
+            ? "info"
+            : st.update_available || st.state === "up_to_date" || st.state === "ready"
+              ? "success"
+              : "info";
+      mStatus.className = `inline-alert ${alertCls}`;
       $("m-upd-notes").textContent = st.release_notes ? `Novidades: ${st.release_notes}` : "";
       $("m-upd-progress-wrap").classList.toggle("hidden", st.state !== "downloading" && st.state !== "ready");
       $("m-upd-progress-fill").style.width = `${pct}%`;
-      $("btn-m-upd-apply").classList.toggle("hidden", !st.update_available || st.state === "downloading");
+      $("btn-m-upd-apply").classList.toggle("hidden", !st.update_available || st.state === "downloading" || st.state === "ready");
     }
 
     // Botão fixo no topo direito (sempre visível com a versão!)
@@ -2336,6 +2379,9 @@
     if (st.state === "downloading") {
       pill.classList.add("downloading");
       actTxt.textContent = `⬇️ ${pct}%`;
+    } else if (st.state === "ready") {
+      pill.classList.add("downloading");
+      actTxt.textContent = "🔄 Reiniciando";
     } else if (st.update_available) {
       pill.classList.add("has-update");
       actTxt.textContent = `⬆️ ${remVer}`;

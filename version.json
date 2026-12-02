@@ -1,10 +1,10 @@
 {
   "app_name": "Extractor Template",
   "organization": "IBOPE Repucom",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "release_date": "2026-12-01",
   "repo": "CleberSGoncalves/Extractor_Template",
-  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.6/Extractor_Template.zip",
-  "sha256": "f72f0378c9db4267cbcffdb2e7832d1a0ec7503ece9a2a1862007cb09bcb9b1b",
-  "release_notes": "v1.1.6: Nova chave 'Localizar qualquer marca' (descoberta aberta de marcas no Local ONNX, Hibrido, Gemini e Fila em Lote com filtro anti-placar/cabecalho), novo Seletor Escalavel de Marcas (Catalogo Dual-List com busca rapida e Drag & Drop preparado para centenas de marcas) e melhoria de deteccao em marcas longas distintivas como quartzolite (suporte a recortes parciais e normalizacao de ruido OCR 0/1/5 mantendo blindagem anti-colisao 1xBet != Betano)."
+  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.7/Extractor_Template.exe",
+  "sha256": "80c088622e85f1aadabb6cab94bcf6f659968f3a7bf62863e998401ff9d16fa6",
+  "release_notes": "v1.1.7: Auto-Updater reconstruido exatamente no padrao comprovado do Monitor_Esportes (download direto do .exe em streaming 1 MB com verify=False e timeout 600s, eliminacao da race condition que congelava o modal sem barra de progresso, exibicao em tempo real de % e MB baixados/totais, validacao PE MZ + SHA-256 e swap atomico com chcp 65001, tasklist e 30 tentativas move/ren/del)."
 }
