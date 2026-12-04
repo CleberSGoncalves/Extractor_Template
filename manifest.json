@@ -1,0 +1,43 @@
+{
+  "version": "1.1.10",
+  "exe_sha256": "d632d44adfd052073db172c8470aba98a297f322823a26329b7b7f4bb0373579",
+  "total_bytes": 138364389,
+  "parts": [
+    {
+      "name": "Extractor_Template.part01.dat",
+      "url": "https://raw.githubusercontent.com/CleberSGoncalves/Extractor_Template/updates/Extractor_Template.part01.dat",
+      "size": 23068672,
+      "sha256": "e7e6689d47f9ce805b8f95f66159b7ffab6295da88422a86fa41ed67587a09e4"
+    },
+    {
+      "name": "Extractor_Template.part02.dat",
+      "url": "https://raw.githubusercontent.com/CleberSGoncalves/Extractor_Template/updates/Extractor_Template.part02.dat",
+      "size": 23068672,
+      "sha256": "c1468fb6bce65f2a3a3c8ddea6f577774b3a5157c942617741fdf9c03387561a"
+    },
+    {
+      "name": "Extractor_Template.part03.dat",
+      "url": "https://raw.githubusercontent.com/CleberSGoncalves/Extractor_Template/updates/Extractor_Template.part03.dat",
+      "size": 23068672,
+      "sha256": "5e3c644d889f10be257a2b4ad75aaf76324449301fb55500f84ae916a70a153c"
+    },
+    {
+      "name": "Extractor_Template.part04.dat",
+      "url": "https://raw.githubusercontent.com/CleberSGoncalves/Extractor_Template/updates/Extractor_Template.part04.dat",
+      "size": 23068672,
+      "sha256": "bebe6cd4398c158a54d3b8a64d66d0c1d6e6ab44a4df289345391c654080fea5"
+    },
+    {
+      "name": "Extractor_Template.part05.dat",
+      "url": "https://raw.githubusercontent.com/CleberSGoncalves/Extractor_Template/updates/Extractor_Template.part05.dat",
+      "size": 23068672,
+      "sha256": "a81a45a0609e0fdc19bb5409183901f2320b8aab8642858718b869dac14b0ec8"
+    },
+    {
+      "name": "Extractor_Template.part06.dat",
+      "url": "https://raw.githubusercontent.com/CleberSGoncalves/Extractor_Template/updates/Extractor_Template.part06.dat",
+      "size": 23021029,
+      "sha256": "74738a31f5c3386c3c47e9a814425211cd580f84ee7f7d952ef6305191d4b48e"
+    }
+  ]
+}
