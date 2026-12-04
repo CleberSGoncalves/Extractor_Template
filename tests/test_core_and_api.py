@@ -281,13 +281,27 @@ def test_full_multibrand_scan_crop_yolo_and_templates_query(client):
     assert res["total_saved"] >= 2
     assert len(res["batches"]) == 2
 
-    # 6) Valida pastas físicas templates/<marca>_<data>/ e arquivos YOLO
+    # 6) Valida pastas físicas templates/<marca>_<data>/, arquivos JPG padrão de importação e arquivos YOLO
     for b in res["batches"]:
         bdir = Path(b["path"])
         assert bdir.exists()
         assert (bdir / "metadata.json").exists()
+        jpg_crops = list(bdir.glob("*.jpg"))
+        assert len(jpg_crops) >= 1, f"Esperava templates .jpg na raiz de {bdir}, encontrado: {list(bdir.iterdir())}"
+        assert not list(bdir.glob("*.png")), "Não deve gerar .png por padrão!"
+        assert jpg_crops[0].read_bytes()[:3] == b"\xff\xd8\xff", "Cabeçalho JPEG inválido"
         assert (bdir / "yolo" / "classes.txt").exists()
         assert len(list((bdir / "yolo" / "labels").glob("*.txt"))) >= 1
+
+    # 6b) Valida migração automática de settings.json legado ('png' <= v1.1.8 -> 'jpg')
+    from app.core.config_manager import ConfigManager
+
+    mig_dir = tmp_path / "legacy_cfg_test"
+    (mig_dir / "config").mkdir(parents=True, exist_ok=True)
+    (mig_dir / "config" / "settings.json").write_text('{"processing": {"image_format": "png"}}', encoding="utf-8")
+    cm_mig = ConfigManager(base_dir=mig_dir)
+    assert cm_mig.get_settings()["processing"]["image_format"] == "jpg"
+    assert cm_mig.get_settings()["processing"]["image_format_migrated_jpg"] is True
 
     # 7) Consulta na aba Templates + Download ZIP
     batches_res = tc.get("/api/templates/batches", headers=headers).json()

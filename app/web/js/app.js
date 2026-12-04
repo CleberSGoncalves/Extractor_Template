@@ -2105,7 +2105,7 @@
       $("cfg-scene-cut-boost").checked = s.processing?.enable_scene_cut_boost !== false;
       $("cfg-skip-upside-down").checked = s.processing?.skip_upside_down_ocr !== false;
       $("cfg-templates-dir").value = s.processing?.templates_dir || "templates";
-      $("cfg-image-format").value = s.processing?.image_format || "png";
+      $("cfg-image-format").value = s.processing?.image_format || "jpg";
       $("cfg-auto-upscale").checked = s.processing?.enable_auto_upscale !== false;
       $("cfg-blur-filter").checked = s.processing?.enable_blur_filter !== false;
       $("cfg-export-yolo-default").checked = !!s.processing?.export_yolo_by_default;

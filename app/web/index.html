@@ -56,7 +56,7 @@
       </form>
 
       <div class="login-footer">
-        <span id="login-version-label">v1.1.8</span>
+        <span id="login-version-label">v1.1.9</span>
         <span>•</span>
         <span id="login-hw-label">Processamento Local</span>
       </div>
@@ -110,7 +110,7 @@
 
       <div class="topbar-right">
         <button id="topbar-update-pill" class="update-pill" title="Versão instalada — Clique para verificar ou aplicar atualizações">
-          <span id="topbar-ver-text">v1.1.8</span>
+          <span id="topbar-ver-text">v1.1.9</span>
           <span id="topbar-upd-action">🔄</span>
         </button>
         <div id="topbar-hw-badge" class="hw-pill" title="Aceleração local desta estação">CPU</div>
@@ -627,8 +627,8 @@
                 <div class="form-group">
                   <label for="cfg-image-format">Formato do Recorte</label>
                   <select id="cfg-image-format">
-                    <option value="png">PNG (Sem perda — Recomendado)</option>
-                    <option value="jpg">JPG (Compacto)</option>
+                    <option value="jpg" selected>JPG (Padrão de Importação — Recomendado)</option>
+                    <option value="png">PNG (Sem perda)</option>
                   </select>
                 </div>
               </div>
@@ -706,7 +706,7 @@
                 </div>
               </div>
               <div id="updater-status-box" class="updater-box">
-                <div>Versão instalada: <strong id="upd-cur-ver">v1.1.8</strong></div>
+                <div>Versão instalada: <strong id="upd-cur-ver">v1.1.9</strong></div>
                 <div id="upd-msg" class="muted small">Clique em verificar para consultar o GitHub.</div>
                 <div id="upd-progress-wrap" class="progress-bar-track hidden" style="margin-top:6px;">
                   <div id="upd-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
@@ -1015,9 +1015,9 @@
                 <div class="tree-root">📂 templates \ <strong>Superbet_2026-12-01</strong> \</div>
 
                 <div class="tree-item crop">
-                  <span class="tree-file">🖼️ Superbet_12m00s_c94_001.png</span>
+                  <span class="tree-file">🖼️ Superbet_12m00s_c94_001.jpg</span>
                   <span class="tree-badge green">TEMPLATE PRONTO</span>
-                  <p>Imagem já recortada apenas na região da marca, pronta para catálogo ou comparação visual.</p>
+                  <p>Imagem JPG já recortada apenas na região da marca, pronta para importação, catálogo ou comparação visual.</p>
                 </div>
 
                 <div class="tree-item meta">
@@ -1043,7 +1043,7 @@
               <div class="yolo-usage-col">
                 <div class="usage-choice-card">
                   <h4>✂️ Precisa só dos recortes (Templates)?</h4>
-                  <p>Use diretamente os arquivos <code>.png</code> na raiz da pasta <code>templates\Marca_Data\</code> — ou clique em <strong>📦 Baixar ZIP</strong> na aba Consulta de Templates.</p>
+                  <p>Use diretamente os arquivos <code>.jpg</code> na raiz da pasta <code>templates\Marca_Data\</code> — ou clique em <strong>📦 Baixar ZIP</strong> na aba Consulta de Templates.</p>
                 </div>
 
                 <div class="usage-choice-card yolo-accent">
@@ -1271,7 +1271,7 @@
         <div class="cost-hero" style="grid-template-columns: 1fr 1fr;">
           <div class="cost-card">
             <span>Versão Instalada</span>
-            <strong id="m-upd-cur">v1.1.8</strong>
+            <strong id="m-upd-cur">v1.1.9</strong>
           </div>
           <div class="cost-card accent">
             <span>Versão no GitHub</span>

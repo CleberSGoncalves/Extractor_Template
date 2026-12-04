@@ -1,10 +1,10 @@
 {
   "app_name": "Extractor Template",
   "organization": "IBOPE Repucom",
-  "version": "1.1.8",
-  "release_date": "2026-12-01",
+  "version": "1.1.9",
+  "release_date": "2026-12-04",
   "repo": "CleberSGoncalves/Extractor_Template",
-  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.8/Extractor_Template.exe",
-  "sha256": "56796afea35b09202f40d3530903977a8ccd807dc12d6c0e2d0d3f3f666c75d3",
-  "release_notes": "v1.1.8: Promocao inteligente do nome canonico no modo 'Qualquer marca' (evita manter artefatos OCR do 1o frame como 'Alfar' quando os frames seguintes leem 'Alfa', renomeando retroativamente todo o grupo em tempo real via WebSocket e exibindo o selo 'Nova' nas marcas descobertas)."
+  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.9/Extractor_Template.exe",
+  "sha256": "e91da27daa88b0fbe99904f8c8ce83b1fb84372db6975dcd70d514e68f9637d4",
+  "release_notes": "v1.1.9: Formato padrao oficial de exportacao dos templates alterado para JPG (.jpg qualidade 95, ideal para importacao no fluxo IBOPE Repucom), com migracao automatica de configuracoes antigas para JPG e atualizacao do Guia."
 }

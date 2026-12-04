@@ -51,7 +51,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "export_yolo_by_default": False,
         "save_full_frame_with_template": True,
         "templates_dir": "templates",
-        "image_format": "png",
+        "image_format": "jpg",
+        "image_format_migrated_jpg": True,
     },
     "gemini": {
         "api_key_enc": "",
@@ -121,7 +122,23 @@ class ConfigManager:
         self._ldap_path = self.config_dir / "ldap_config.json"
 
         self._fernet = self._init_fernet()
+        raw_has_jpg_mig = True
+        if self._settings_path.exists():
+            try:
+                raw_loaded = json.loads(self._settings_path.read_text(encoding="utf-8"))
+                raw_has_jpg_mig = bool(
+                    (raw_loaded.get("processing") or {}).get("image_format_migrated_jpg", False)
+                )
+            except Exception:
+                raw_has_jpg_mig = False
         self._settings = self._load_json(self._settings_path, DEFAULT_SETTINGS)
+        # Migração única de instalações antigas (<= v1.1.8) que herdaram o padrão anterior 'png':
+        # o fluxo de importação oficial usa JPG por padrão.
+        proc_cfg = self._settings.setdefault("processing", {})
+        if not raw_has_jpg_mig:
+            proc_cfg["image_format"] = "jpg"
+            proc_cfg["image_format_migrated_jpg"] = True
+            self._save_json(self._settings_path, self._settings)
         self._ldap = self._load_json(self._ldap_path, DEFAULT_LDAP_CONFIG)
         self._hardware_cache: Dict[str, Any] | None = None
 

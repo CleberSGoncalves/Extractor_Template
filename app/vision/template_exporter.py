@@ -52,9 +52,11 @@ class TemplateExporter:
         proc = self.config.get_settings().get("processing", {})
         pad = float(padding_pct if padding_pct is not None else proc.get("crop_padding_pct", 14))
         min_crop = int(proc.get("min_crop_size", 24))
-        img_ext = (proc.get("image_format", "png") or "png").lower().lstrip(".")
-        if img_ext not in ("png", "jpg", "jpeg"):
-            img_ext = "png"
+        img_ext = (proc.get("image_format", "jpg") or "jpg").lower().lstrip(".")
+        if img_ext == "jpeg":
+            img_ext = "jpg"
+        if img_ext not in ("jpg", "png"):
+            img_ext = "jpg"
         keep_full = bool(
             save_full_frame
             if save_full_frame is not None
@@ -135,7 +137,10 @@ class TemplateExporter:
                 crop_filename = f"{base_stem}.{img_ext}"
                 crop_path = batch_dir / crop_filename
 
-                cv2.imwrite(str(crop_path), crop)
+                if img_ext == "jpg":
+                    cv2.imwrite(str(crop_path), crop, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+                else:
+                    cv2.imwrite(str(crop_path), crop)
 
                 full_frame_rel = ""
                 if keep_full or export_yolo:

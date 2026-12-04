@@ -65,13 +65,13 @@ def run_e2e(screenshot_dir: Path | None = None) -> None:
     # Aguarda servidor subir
     url = f"http://127.0.0.1:{port}"
     ready = False
-    for _ in range(60):
+    for _ in range(120):
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.3):
                 ready = True
                 break
         except OSError:
-            time.sleep(0.2)
+            time.sleep(0.25)
     assert ready, "Servidor de teste E2E não iniciou."
 
     console_errors: list[str] = []
@@ -245,7 +245,7 @@ def run_e2e(screenshot_dir: Path | None = None) -> None:
             page.click("#btn-generate-templates")
             page.wait_for_timeout(1200)
 
-            # 5) Aba Consulta de Templates -> valida galeria + sub-aba Histórico & Gasto Gemini
+            # 5) Aba Consulta de Templates -> valida galeria (.jpg) + sub-aba Histórico & Gasto Gemini
             page.click('.nav-tab[data-tab="templates"]')
             page.wait_for_selector(".batch-row", timeout=8000)
             page.wait_for_selector(".tpl-card img", timeout=8000)
@@ -253,6 +253,8 @@ def run_e2e(screenshot_dir: Path | None = None) -> None:
                 "() => Array.from(document.querySelectorAll('.tpl-card img')).every(i => i.complete && i.naturalWidth > 0)"
             )
             assert img_ok, "Imagens dos templates não renderizaram corretamente!"
+            tpl_srcs = page.eval_on_selector_all(".tpl-card img", "els => els.map(e => e.getAttribute('src') || '')")
+            assert any(".jpg" in s.lower() for s in tpl_srcs), f"Esperava templates .jpg na galeria: {tpl_srcs}"
             if screenshot_dir:
                 page.screenshot(path=str(screenshot_dir / "05_templates_gallery.png"))
 
