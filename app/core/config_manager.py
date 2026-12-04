@@ -53,6 +53,10 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         "templates_dir": "templates",
         "image_format": "jpg",
         "image_format_migrated_jpg": True,
+        "template_quality": "high",  # original | balanced | high | ultra
+        "template_target_size": 420,  # lado maior minimo em px (proporcional, sem distorcer)
+        "template_jpeg_quality": 96,  # qualidade JPG (75..100)
+        "yolo_upscale_frames": True,  # amplia frames proxy (<640px) proporcionalmente para YOLO
     },
     "gemini": {
         "api_key_enc": "",

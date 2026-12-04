@@ -290,6 +290,15 @@ def test_full_multibrand_scan_crop_yolo_and_templates_query(client):
         assert len(jpg_crops) >= 1, f"Esperava templates .jpg na raiz de {bdir}, encontrado: {list(bdir.iterdir())}"
         assert not list(bdir.glob("*.png")), "Não deve gerar .png por padrão!"
         assert jpg_crops[0].read_bytes()[:3] == b"\xff\xd8\xff", "Cabeçalho JPEG inválido"
+        # Verifica super-qualidade proporcional: recorte ampliado sem distorção (lado maior >= 320px) + frame YOLO >= 640px
+        crop_img = cv2.imread(str(jpg_crops[0]))
+        assert crop_img is not None and max(crop_img.shape[0], crop_img.shape[1]) >= 320, crop_img.shape if crop_img is not None else None
+        yolo_frames = list((bdir / "frames").glob("*_frame.jpg"))
+        assert len(yolo_frames) >= 1
+        yf_img = cv2.imread(str(yolo_frames[0]))
+        assert yf_img is not None and max(yf_img.shape[0], yf_img.shape[1]) >= 640, yf_img.shape if yf_img is not None else None
+        # Garante preservação exata de proporção do vídeo original (640x360 -> 16:9)
+        assert abs((yf_img.shape[1] / yf_img.shape[0]) - (640.0 / 360.0)) < 0.02
         assert (bdir / "yolo" / "classes.txt").exists()
         assert len(list((bdir / "yolo" / "labels").glob("*.txt"))) >= 1
 
@@ -428,7 +437,7 @@ def test_auto_updater_version_check_and_sha256_integrity(tmp_path: Path, monkeyp
     from app.core.config_manager import ConfigManager
     from app.core.log_manager import LogManager
 
-    fake_exe = b"MZ_FAKE_EXTRACTOR_V1_1_7_BINARY" * 1024
+    fake_exe = b"MZ_FAKE_EXTRACTOR_V1_1_10_BINARY" * 1024
     valid_exe_sha = hashlib.sha256(fake_exe).hexdigest()
     fake_html = b"<html><body>Proxy Blocked</body></html>"
     zip_buf = io.BytesIO()
@@ -436,6 +445,10 @@ def test_auto_updater_version_check_and_sha256_integrity(tmp_path: Path, monkeyp
         zf.writestr("Extractor_Template.exe", fake_exe)
     fake_zip = zip_buf.getvalue()
     valid_zip_sha = hashlib.sha256(fake_zip).hexdigest()
+    mid1 = len(fake_exe) // 3
+    mid2 = (len(fake_exe) * 2) // 3
+    chunk_bytes = [fake_exe[:mid1], fake_exe[mid1:mid2], fake_exe[mid2:]]
+    port_box = [0]
 
     class _Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -454,6 +467,43 @@ def test_auto_updater_version_check_and_sha256_integrity(tmp_path: Path, monkeyp
                 self.send_header("Content-Length", str(len(fake_zip)))
                 self.end_headers()
                 self.wfile.write(fake_zip)
+            elif self.path.startswith("/manifest.json"):
+                import json as _json
+
+                manifest_obj = {
+                    "version": "9.9.9",
+                    "exe_sha256": valid_exe_sha,
+                    "total_bytes": len(fake_exe),
+                    "parts": [
+                        {
+                            "name": f"part{i+1}.dat",
+                            "url": f"http://127.0.0.1:{port_box[0]}/part{i+1}.dat",
+                            "size": len(cb),
+                            "sha256": hashlib.sha256(cb).hexdigest(),
+                        }
+                        for i, cb in enumerate(chunk_bytes)
+                    ],
+                }
+                raw_m = _json.dumps(manifest_obj).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(raw_m)))
+                self.end_headers()
+                self.wfile.write(raw_m)
+            elif self.path.startswith("/part1.dat"):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(chunk_bytes[0])))
+                self.end_headers()
+                self.wfile.write(chunk_bytes[0])
+            elif self.path.startswith("/part2.dat"):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(chunk_bytes[1])))
+                self.end_headers()
+                self.wfile.write(chunk_bytes[1])
+            elif self.path.startswith("/part3.dat"):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(chunk_bytes[2])))
+                self.end_headers()
+                self.wfile.write(chunk_bytes[2])
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -463,6 +513,7 @@ def test_auto_updater_version_check_and_sha256_integrity(tmp_path: Path, monkeyp
 
     srv = HTTPServer(("127.0.0.1", 0), _Handler)
     port = srv.server_address[1]
+    port_box[0] = port
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
 
@@ -519,6 +570,21 @@ def test_auto_updater_version_check_and_sha256_integrity(tmp_path: Path, monkeyp
         upd._download_and_swap_worker(f"http://127.0.0.1:{port}/pkg.zip", valid_zip_sha, "tester")
         assert upd.get_status()["state"] == "ready"
         assert len(swapped) == 2 and swapped[1].read_bytes() == fake_exe
+
+        # 5) Valida fallback corporativo em partes (.dat) via raw.githubusercontent.com quando Releases é resetado pelo proxy
+        monkeypatch.setattr(
+            upd,
+            "_download_file_resilient",
+            lambda url, dest: (_ for _ in ()).throw(RuntimeError("curl: (56) Recv failure: Connection was reset")),
+        )
+        upd._download_and_swap_worker(
+            f"http://127.0.0.1:{port}/Extractor_Template.exe",
+            valid_exe_sha,
+            "tester",
+            f"http://127.0.0.1:{port}/manifest.json",
+        )
+        assert upd.get_status()["state"] == "ready", upd.get_status()
+        assert len(swapped) == 3 and swapped[2].read_bytes() == fake_exe
     finally:
         srv.shutdown()
 

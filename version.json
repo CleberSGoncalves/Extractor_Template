@@ -1,10 +1,11 @@
 {
   "app_name": "Extractor Template",
   "organization": "IBOPE Repucom",
-  "version": "1.1.9",
+  "version": "1.1.10",
   "release_date": "2026-12-04",
   "repo": "CleberSGoncalves/Extractor_Template",
-  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.9/Extractor_Template.exe",
-  "sha256": "e91da27daa88b0fbe99904f8c8ce83b1fb84372db6975dcd70d514e68f9637d4",
-  "release_notes": "v1.1.9: Formato padrao oficial de exportacao dos templates alterado para JPG (.jpg qualidade 95, ideal para importacao no fluxo IBOPE Repucom), com migracao automatica de configuracoes antigas para JPG e atualizacao do Guia."
+  "download_url": "https://github.com/CleberSGoncalves/Extractor_Template/releases/download/v1.1.10/Extractor_Template.exe",
+  "fallback_manifest_url": "https://raw.githubusercontent.com/CleberSGoncalves/Extractor_Template/updates/manifest.json",
+  "sha256": "d632d44adfd052073db172c8470aba98a297f322823a26329b7b7f4bb0373579",
+  "release_notes": "v1.1.10: 1) Auto-Updater blindado para proxies/firewalls corporativos (WinINet/Edge nativo, .NET DefaultWebProxy PAC, curl com proxy Windows e espelho particionado automatico em raw.githubusercontent.com caso releases/download sofra Connection Reset). 2) Nova secao 'Qualidade & Tamanho do Template (YOLO & Catalogo)' nas Configuracoes: ampliacao proporcional LANCZOS4 + desblocagem anti-MPEG + nitidez adaptativa baseada na resolucao do video (ex: recortes 420px+ e frames YOLO 720px+ sem distorcer)."
 }

@@ -56,7 +56,7 @@
       </form>
 
       <div class="login-footer">
-        <span id="login-version-label">v1.1.9</span>
+        <span id="login-version-label">v1.1.10</span>
         <span>•</span>
         <span id="login-hw-label">Processamento Local</span>
       </div>
@@ -110,7 +110,7 @@
 
       <div class="topbar-right">
         <button id="topbar-update-pill" class="update-pill" title="Versão instalada — Clique para verificar ou aplicar atualizações">
-          <span id="topbar-ver-text">v1.1.9</span>
+          <span id="topbar-ver-text">v1.1.10</span>
           <span id="topbar-upd-action">🔄</span>
         </button>
         <div id="topbar-hw-badge" class="hw-pill" title="Aceleração local desta estação">CPU</div>
@@ -633,6 +633,34 @@
                 </div>
               </div>
               <div class="accel-toggles-box">
+                <span class="accel-title">🖼️ Qualidade &amp; Tamanho do Template (Proporcional à qualidade do vídeo, para YOLO &amp; Catálogo)</span>
+                <div class="two-input-row">
+                  <div class="form-group">
+                    <label for="cfg-template-quality">Nível de Qualidade / Ampliação</label>
+                    <select id="cfg-template-quality">
+                      <option value="original">Original do Vídeo (Sem ampliação)</option>
+                      <option value="balanced">Equilibrada (Lado maior ≥ 320px)</option>
+                      <option value="high" selected>Alta Definição — Recomendado YOLO (≥ 420px)</option>
+                      <option value="ultra">Ultra Super-Resolução (≥ 640px)</option>
+                    </select>
+                  </div>
+                  <div class="two-input-row" style="gap:8px;">
+                    <div class="form-group">
+                      <label for="cfg-template-target-size">Lado Alvo Mín. (px)</label>
+                      <input id="cfg-template-target-size" type="number" min="48" max="1280" step="16" value="420" />
+                    </div>
+                    <div class="form-group">
+                      <label for="cfg-template-jpg-quality">Qualidade JPG (%)</label>
+                      <input id="cfg-template-jpg-quality" type="number" min="70" max="100" value="96" />
+                    </div>
+                  </div>
+                </div>
+                <label class="checkbox-inline small">
+                  <input id="cfg-yolo-upscale-frames" type="checkbox" checked />
+                  <span>Ampliar e realçar frames do YOLO (<code>frames/*.jpg</code>) em vídeos proxy (ex: 240×192 → 720px+ proporcional, sem distorcer)</span>
+                </label>
+              </div>
+              <div class="accel-toggles-box">
                 <span class="accel-title">⚡ Recursos de Aceleração (Zero perda de precisão — ligue/desligue à vontade)</span>
                 <label class="checkbox-inline small">
                   <input id="cfg-parallel-enable" type="checkbox" checked />
@@ -706,7 +734,7 @@
                 </div>
               </div>
               <div id="updater-status-box" class="updater-box">
-                <div>Versão instalada: <strong id="upd-cur-ver">v1.1.9</strong></div>
+                <div>Versão instalada: <strong id="upd-cur-ver">v1.1.10</strong></div>
                 <div id="upd-msg" class="muted small">Clique em verificar para consultar o GitHub.</div>
                 <div id="upd-progress-wrap" class="progress-bar-track hidden" style="margin-top:6px;">
                   <div id="upd-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
@@ -1271,7 +1299,7 @@
         <div class="cost-hero" style="grid-template-columns: 1fr 1fr;">
           <div class="cost-card">
             <span>Versão Instalada</span>
-            <strong id="m-upd-cur">v1.1.9</strong>
+            <strong id="m-upd-cur">v1.1.10</strong>
           </div>
           <div class="cost-card accent">
             <span>Versão no GitHub</span>

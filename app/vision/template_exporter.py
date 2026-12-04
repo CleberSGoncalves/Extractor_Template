@@ -15,7 +15,7 @@ import cv2
 
 from app.core.config_manager import ConfigManager
 from app.core.log_manager import LogManager
-from app.vision.video_pipeline import clamp_box, format_timestamp
+from app.vision.video_pipeline import clamp_box, enhance_template_image, format_timestamp
 
 
 def sanitize_folder_token(name: str) -> str:
@@ -51,7 +51,12 @@ class TemplateExporter:
 
         proc = self.config.get_settings().get("processing", {})
         pad = float(padding_pct if padding_pct is not None else proc.get("crop_padding_pct", 14))
-        min_crop = int(proc.get("min_crop_size", 24))
+        tpl_quality = str(proc.get("template_quality", "high") or "high").lower()
+        if tpl_quality not in ("original", "balanced", "high", "ultra"):
+            tpl_quality = "high"
+        target_long_side = max(48, int(proc.get("template_target_size", 420) or 420))
+        jpg_quality = max(70, min(100, int(proc.get("template_jpeg_quality", 96) or 96)))
+        yolo_upscale = bool(proc.get("yolo_upscale_frames", True))
         img_ext = (proc.get("image_format", "jpg") or "jpg").lower().lstrip(".")
         if img_ext == "jpeg":
             img_ext = "jpg"
@@ -120,15 +125,15 @@ class TemplateExporter:
                 ch, cw = crop.shape[:2]
                 if cw < 4 or ch < 4:
                     continue
-                # Se recorte ficar menor que min_crop (ex: vídeo proxy 240p), amplia com bicubic para template legível
-                if min(cw, ch) < min_crop:
-                    scale = float(min_crop) / float(min(cw, ch))
-                    crop = cv2.resize(
-                        crop,
-                        (max(min_crop, int(round(cw * scale))), max(min_crop, int(round(ch * scale)))),
-                        interpolation=cv2.INTER_CUBIC,
-                    )
-                    ch, cw = crop.shape[:2]
+                # Amplia e realça proporcionalmente conforme qualidade do vídeo (sem distorção)
+                crop = enhance_template_image(
+                    crop,
+                    source_frame_height=fh,
+                    quality_mode=tpl_quality,
+                    target_long_side=target_long_side,
+                    is_full_frame=False,
+                )
+                ch, cw = crop.shape[:2]
 
                 ts_sec = float(det.get("timestamp_sec", 0.0))
                 ts_tag = format_timestamp(ts_sec).replace(":", "m") + "s"
@@ -138,14 +143,24 @@ class TemplateExporter:
                 crop_path = batch_dir / crop_filename
 
                 if img_ext == "jpg":
-                    cv2.imwrite(str(crop_path), crop, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+                    cv2.imwrite(str(crop_path), crop, [int(cv2.IMWRITE_JPEG_QUALITY), jpg_quality])
                 else:
                     cv2.imwrite(str(crop_path), crop)
 
+                out_fw, out_fh = fw, fh
                 full_frame_rel = ""
                 if keep_full or export_yolo:
                     full_name = f"{base_stem}_frame.jpg"
-                    cv2.imwrite(str(frames_dir / full_name), frame_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+                    save_frame = frame_bgr
+                    if yolo_upscale and tpl_quality != "original" and max(fw, fh) < 720:
+                        save_frame = enhance_template_image(
+                            frame_bgr,
+                            source_frame_height=fh,
+                            quality_mode=tpl_quality,
+                            is_full_frame=True,
+                        )
+                    out_fh, out_fw = save_frame.shape[:2]
+                    cv2.imwrite(str(frames_dir / full_name), save_frame, [int(cv2.IMWRITE_JPEG_QUALITY), jpg_quality])
                     full_frame_rel = f"frames/{full_name}"
 
                 yolo_rel = ""
@@ -179,8 +194,8 @@ class TemplateExporter:
                         "placement": det.get("placement", ""),
                         "crop_width": cw,
                         "crop_height": ch,
-                        "frame_width": fw,
-                        "frame_height": fh,
+                        "frame_width": out_fw,
+                        "frame_height": out_fh,
                         "box": [x1, y1, x2, y2],
                         "video_name": video_meta.get("name", ""),
                         "created_by": user,

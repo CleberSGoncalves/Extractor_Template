@@ -581,6 +581,19 @@
     });
 
     // Aba 5: Configurações
+    $("cfg-template-quality").addEventListener("change", (e) => {
+      const presets = {
+        original: { size: 64, jpg: 92 },
+        balanced: { size: 320, jpg: 95 },
+        high: { size: 420, jpg: 96 },
+        ultra: { size: 640, jpg: 98 },
+      };
+      const p = presets[e.target.value];
+      if (p) {
+        $("cfg-template-target-size").value = p.size;
+        $("cfg-template-jpg-quality").value = p.jpg;
+      }
+    });
     $("cfg-server-use-session").addEventListener("change", (e) => {
       $("cfg-server-custom-creds").classList.toggle("hidden", e.target.checked);
     });
@@ -2106,6 +2119,10 @@
       $("cfg-skip-upside-down").checked = s.processing?.skip_upside_down_ocr !== false;
       $("cfg-templates-dir").value = s.processing?.templates_dir || "templates";
       $("cfg-image-format").value = s.processing?.image_format || "jpg";
+      $("cfg-template-quality").value = s.processing?.template_quality || "high";
+      $("cfg-template-target-size").value = s.processing?.template_target_size ?? 420;
+      $("cfg-template-jpg-quality").value = s.processing?.template_jpeg_quality ?? 96;
+      $("cfg-yolo-upscale-frames").checked = s.processing?.yolo_upscale_frames !== false;
       $("cfg-auto-upscale").checked = s.processing?.enable_auto_upscale !== false;
       $("cfg-blur-filter").checked = s.processing?.enable_blur_filter !== false;
       $("cfg-export-yolo-default").checked = !!s.processing?.export_yolo_by_default;
@@ -2199,6 +2216,10 @@
           skip_upside_down_ocr: $("cfg-skip-upside-down").checked,
           templates_dir: $("cfg-templates-dir").value.trim() || "templates",
           image_format: $("cfg-image-format").value,
+          template_quality: $("cfg-template-quality").value || "high",
+          template_target_size: parseInt($("cfg-template-target-size").value, 10) || 420,
+          template_jpeg_quality: parseInt($("cfg-template-jpg-quality").value, 10) || 96,
+          yolo_upscale_frames: $("cfg-yolo-upscale-frames").checked,
           enable_auto_upscale: $("cfg-auto-upscale").checked,
           enable_blur_filter: $("cfg-blur-filter").checked,
           export_yolo_by_default: $("cfg-export-yolo-default").checked,

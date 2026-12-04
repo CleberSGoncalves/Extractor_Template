@@ -132,6 +132,86 @@ def enhance_frame_for_detection(
     return frame_bgr, 1.0
 
 
+def enhance_template_image(
+    img_bgr: np.ndarray,
+    source_frame_height: int,
+    quality_mode: str = "high",
+    target_long_side: int = 420,
+    is_full_frame: bool = False,
+) -> np.ndarray:
+    """
+    Amplia e realça proporcionalmente (zero distorção) recortes de templates e frames YOLO
+    adaptando filtros anti-ruído e nitidez à qualidade real do vídeo de origem:
+    - Vídeos proxy/baixa resolução (<480p): remove artefatos de compressão MPEG (bilateral leve),
+      aplica upscaling LANCZOS4 proporcional + Unsharp Mask + micro-contraste CLAHE.
+    - Vídeos HD/Full HD (>=720p): LANCZOS4 suave + nitidez discreta sem alterar cores naturais.
+    """
+    if img_bgr is None or img_bgr.size == 0:
+        return img_bgr
+
+    mode = (quality_mode or "high").strip().lower()
+    if mode == "original":
+        h, w = img_bgr.shape[:2]
+        if not is_full_frame and min(w, h) < 48:
+            sc = 48.0 / float(max(1, min(w, h)))
+            return cv2.resize(
+                img_bgr,
+                (max(1, int(round(w * sc))), max(1, int(round(h * sc)))),
+                interpolation=cv2.INTER_LANCZOS4,
+            )
+        return img_bgr
+
+    h, w = img_bgr.shape[:2]
+    long_side = max(w, h)
+    is_low_res_src = source_frame_height > 0 and source_frame_height < 480
+
+    if is_full_frame:
+        target = 960 if mode == "ultra" else (720 if mode == "high" else 640)
+        max_scale = 3.5 if is_low_res_src else 1.5
+    else:
+        default_t = 640 if mode == "ultra" else (420 if mode == "high" else 320)
+        target = max(96, int(target_long_side or default_t))
+        max_scale = 6.5 if is_low_res_src else 4.0
+
+    scale = 1.0
+    if long_side > 0 and long_side < target:
+        scale = min(max_scale, float(target) / float(long_side))
+    elif not is_full_frame and min(w, h) < 96:
+        scale = min(max_scale, 96.0 / float(max(1, min(w, h))))
+
+    out = img_bgr
+    # Em vídeos de baixa resolução com blocos MPEG, suaviza ruído ANTES de ampliar para evitar bordas pixeladas
+    if is_low_res_src and scale > 1.25 and not is_full_frame:
+        out = cv2.bilateralFilter(out, d=5, sigmaColor=24, sigmaSpace=24)
+
+    if scale > 1.05:
+        new_w = max(1, int(round(w * scale)))
+        new_h = max(1, int(round(h * scale)))
+        out = cv2.resize(out, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
+
+    # Nitidez adaptativa conforme modo e qualidade da fonte
+    if mode == "ultra":
+        sigma, amount = (1.15, 0.55) if is_low_res_src else (0.95, 0.35)
+    elif mode == "high":
+        sigma, amount = (1.05, 0.42) if is_low_res_src else (0.9, 0.25)
+    else:
+        sigma, amount = (1.0, 0.28) if is_low_res_src else (0.85, 0.18)
+
+    gaussian = cv2.GaussianBlur(out, (0, 0), sigmaX=sigma)
+    out = cv2.addWeighted(out, 1.0 + amount, gaussian, -amount, 0)
+
+    # Realce suave de contraste local no canal L apenas em vídeos proxy/baixa resolução
+    if is_low_res_src:
+        lab = cv2.cvtColor(out, cv2.COLOR_BGR2LAB)
+        l_ch, a_ch, b_ch = cv2.split(lab)
+        clip = 1.8 if mode == "ultra" else 1.4
+        clahe = cv2.createCLAHE(clipLimit=clip, tileGridSize=(8, 8))
+        l_enh = clahe.apply(l_ch)
+        out = cv2.cvtColor(cv2.merge((l_enh, a_ch, b_ch)), cv2.COLOR_LAB2BGR)
+
+    return out
+
+
 def clamp_box(
     box: Tuple[int, int, int, int], width: int, height: int, padding_pct: float = 0.0
 ) -> Tuple[int, int, int, int]:
